@@ -30,16 +30,34 @@ export function tdee(p) {
   return Math.round(bmr(p) * (p.activity || 1.55));
 }
 
+// タンパク質の目標（体重1kgあたりのg数）
+// カロリー比（従来の30%）で決めると、目標カロリーが高いときに体重1kgあたり
+// 3gを超えるような現実にありえない値になるため、体重あたりで決める。
+// 一般に推奨されている範囲は1.6〜2.2g/kg。減量時は筋を守るため厚めにする。
+export const PROT_PER_KG = { bulk: 2.0, keep: 1.8, cut: 2.2 };
+
 // プロフィールから推奨カロリー・PFC・水分目標を計算する
-// PFCはカロリー比 3:2:5（タンパク質30%・脂質20%・炭水化物50%）で配分する
+// タンパク質＝体重×係数（ただし総カロリーの40%を超えない）／脂質＝20%／炭水化物＝残り
 export function recommend(p) {
   const goal = GOALS.find(g => g.v === p.goal) || GOALS[1];
   const kcal = Math.max(1200, tdee(p) + goal.diff);
-  const prot = Math.round(kcal * 0.30 / 4);   // タンパク質: 30%（4kcal/g）
-  const fat = Math.round(kcal * 0.20 / 9);    // 脂質: 20%（9kcal/g）
-  const carb = Math.round(kcal * 0.50 / 4);   // 炭水化物: 50%（4kcal/g）
+  const protMax = Math.floor(kcal * 0.40 / 4);              // 摂りすぎの歯止め
+  const prot = Math.min(Math.round(p.weight * (PROT_PER_KG[goal.v] ?? 1.8)), protMax);
+  const fat = Math.round(kcal * 0.20 / 9);                  // 脂質: 20%（9kcal/g）
+  const carb = Math.max(0, Math.round((kcal - prot * 4 - fat * 9) / 4));  // 炭水化物: 残り
   const water = Math.round(p.weight * 35 / 100) * 100;      // 水分: 体重×35ml
   return { kcal, p: prot, f: fat, c: carb, water };
+}
+
+// 実績のトレ頻度（週あたりの回数）に見合う活動係数を返す
+// 設定画面で「実績ではこのくらい」と並べて見せるために使う。
+// 1.9（肉体労働＋ハードなトレーニング）はトレ頻度だけでは根拠にならないので返さない。
+export function suggestActivity(perWeek) {
+  if (!(perWeek > 0)) return 1.2;
+  if (perWeek < 1) return 1.2;
+  if (perWeek < 3) return 1.375;
+  if (perWeek < 6) return 1.55;
+  return 1.725;
 }
 
 // ============================================================

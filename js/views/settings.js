@@ -6,8 +6,8 @@ import * as db from '../db.js';
 import * as timer from '../timer.js';
 import * as coach from '../coach.js';
 import * as ai from '../ai.js';
-import { ACTIVITY, GOALS, recommend, MICROS } from '../calc.js';
-import { esc, fmt, openSheet, closeSheet, toast, segmented, segValue, todayStr } from '../ui.js';
+import { ACTIVITY, GOALS, recommend, suggestActivity, MICROS } from '../calc.js';
+import { esc, fmt, openSheet, closeSheet, toast, segmented, segValue, todayStr, addDays } from '../ui.js';
 import { refresh, APP_VER } from '../app.js';
 import * as sync from '../sync.js';
 
@@ -15,7 +15,7 @@ import * as sync from '../sync.js';
 const PARTS = ['胸', '背中', '脚', '肩', '腕', '腹', 'その他'];
 
 export async function render(root) {
-  const [profile, targets, supps, exercises, myFoods, split, aiUrl, aiNotes] = await Promise.all([
+  const [profile, targets, supps, exercises, myFoods, split, aiUrl, aiNotes, workouts] = await Promise.all([
     db.getSetting('profile', {}),
     db.getSetting('targets', {}),
     db.all('supplements'),
@@ -24,8 +24,28 @@ export async function render(root) {
     coach.getSplit(),
     ai.getWorkerUrl(),
     ai.getNotes(),
+    db.all('workouts'),
   ]);
   const tp = timer.getPrefs();
+
+  // 活動量の目安（直近28日の実績トレ日数から出す）
+  // 目標カロリーもタンパク質も活動係数から連鎖して決まるので、ここがずれると全部ずれる。
+  const actInfo = (() => {
+    if (!workouts.length) return null;
+    const since = addDays(todayStr(), -27);
+    const days = new Set(workouts.filter(w => w.date >= since).map(w => w.date)).size;
+    const perWeek = days / 4;
+    const sug = suggestActivity(perWeek);
+    return { days, perWeek, sug, label: ACTIVITY.find(a => a.v === sug)?.label ?? '' };
+  })();
+  // now＝いま選ばれている活動係数。選び直したら注意書きも描き直す（下の onchange）
+  const actHintHtml = (now) => {
+    if (!actInfo) return '';
+    const gap = now > actInfo.sug
+      ? '<br>いまの設定はこれより高めです。高いままだと目標カロリーもタンパク質も過大になります。'
+      : (now && now < actInfo.sug) ? '<br>いまの設定はこれより低めです。' : '';
+    return `<div class="hint" id="act-hint">実績: 直近28日でトレ${actInfo.days}日（週${actInfo.perWeek.toFixed(1)}回）→ 目安は「${esc(actInfo.label)}」${gap}</div>`;
+  };
 
   root.innerHTML = `
     <header class="page-head"><h1 class="home-title">設定</h1></header>
@@ -42,6 +62,7 @@ export async function render(root) {
       </div>
       <label>活動量<select id="s-act">${ACTIVITY.map(a =>
         `<option value="${a.v}"${a.v === profile.activity ? ' selected' : ''}>${esc(a.label)}</option>`).join('')}</select></label>
+      ${actHintHtml(+profile.activity || 0)}
       <label>目的${segmented('goal', GOALS.map(g => ({ v: g.v, label: g.label })), profile.goal || 'keep')}</label>
       <button class="btn-ghost" id="s-recalc">目標を自動で再計算する</button>
       <hr class="sep">
@@ -260,6 +281,14 @@ export async function render(root) {
     activity: +root.querySelector('#s-act').value,
     goal: segValue(root, 'goal'),
   });
+  const actSel = root.querySelector('#s-act');
+  if (actInfo) actSel.onchange = () => {
+    const el = root.querySelector('#act-hint');
+    if (!el) return;
+    const box = document.createElement('div');
+    box.innerHTML = actHintHtml(+actSel.value);
+    el.replaceWith(box.firstElementChild);
+  };
   root.querySelector('#s-recalc').onclick = () => {
     const rec = recommend(readProfile());
     root.querySelector('#s-kcal').value = rec.kcal;
