@@ -6,6 +6,7 @@
 import * as db from '../db.js';
 import * as timer from '../timer.js';
 import * as coach from '../coach.js';
+import * as smolov from '../smolov.js';
 import { e1rm, workoutKcal, workoutsKcal } from '../calc.js';
 import { esc, fmt, openSheet, closeSheet, toast, dateLabel, todayStr } from '../ui.js';
 import { state, refresh, setTab, changeDay } from '../app.js';
@@ -48,7 +49,7 @@ export async function render(root) {
       </span>
       <span class="chev">›</span>
     </button>` : ''}
-    ${date === todayStr() ? '<div id="timer-mount"></div>' : ''}
+    ${date === todayStr() ? '<div id="smo-mount"></div><div id="timer-mount"></div>' : ''}
 
     ${burn ? `
     <div class="card burn-card">
@@ -81,6 +82,9 @@ export async function render(root) {
 
   const tm = root.querySelector('#timer-mount');
   if (tm) timer.mountCard(tm);
+  // スモロフJr.のカード（設定でオンのときだけ中身が出る）
+  const sm = root.querySelector('#smo-mount');
+  if (sm) smolov.mountCard(sm, date, rows, (ex, existing, proposal) => openSetSheet(date, ex, existing, proposal));
 
   // 日付移動（画面の左右スワイプでも移動できる）
   root.querySelectorAll('[data-day]').forEach(b => b.onclick = () => changeDay(+b.dataset.day));
