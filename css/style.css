@@ -1077,3 +1077,5 @@ details.smo-list[open] summary::before { content: "▾ "; }
 /* 明日以降の予定のカード（見るだけ）＝枠を点線にして今日のカードと見分ける */
 .wave-plan { border-style: dashed; }
 .wave-plan .hint { margin-top: 12px; }
+/* 軽い日を飛ばした日の一言（棒との間を空けて目立たせる） */
+.wave-skip { color: var(--accent); margin: 2px 0 8px; }

@@ -8,7 +8,9 @@
 //   重い日に「5回以上 × 5セット」が RPE8以下でそろったら、次の重い日から＋上げ幅（押して決める）。
 // 脚の日（初期オン）：重い日の次に1回、スクワットの日（ベンチは休み）。ベンチの順番には数えない。
 // デッドリフト（初期オン）：中の日の「この後に足す」の先頭。どちらも前回の重さを引き継ぐダブルプログレッション。
-// 軽い週（デロード）：通常の週を N 週やったら1週だけセット数を半分（重さはそのまま）。
+// 軽い週（デロード）：重い日を N 回やったら、次の1周（重い日〜次の重い日の前まで）だけセット数を半分（重さはそのまま）。
+//   週の数ではなく重い日の回数で数える＝週3回の時期は遅め、週5回の時期は早めに来る。
+// 間が空いたとき：前回から2日以上休んだら、軽い日を飛ばして重い日にする（軽い日の役目＝疲れを抜く、はもう済んでいる）。
 // 設定は settings ストアの 'benchWave' キー（＝ドライブ同期・バックアップの対象）。
 //   log＝日付 → { t:'H'|'M'|'L', w:その日の重さ }（その日の分を記録し終えたら自動で付く・セットを消すと外れる）
 //   pick＝{ date, t }（今日だけ種類を手で変えたとき）
@@ -49,6 +51,7 @@ const labelOf = t => t === 'S' ? LEG.label : TYPES[t].label;
 const TX_STEP = 2.5, TX_S = 3, TX_S_H = 2;                  // 三頭筋＝前回の重さ × 10回 × 3セット（重い日は2）・12回×3そろったら +2.5kg
 const BO_P = 0.85, BO_R = 10, BO_MIN = 8, BO_S = 2;        // バックオフ＝重い日の約85% × 8〜10回 × 2セット
 const DB_STEP = 2, ACC_R = 10, ACC_TOP = 12, ACC_S = 3;     // ダンベル＝前回の重さ × 10回 × 3セット・12回×3そろったら +2kg
+const KEEP = '軽い週なので重さは据え置き';   // 軽い週はセットが少ないので、上げる判定はしない（次の通常の回で）
 const r25 = x => Math.round(x / 2.5) * 2.5;      // 2.5kg刻みに丸める（プレートの組み合わせに合わせる）
 let histOpen = false;                             // 「最近」の一覧を開いているか（アプリを開いている間だけ覚える）
 
@@ -65,13 +68,22 @@ export const weightOf = (top, t) => r25(top * TYPES[t].p);
 // 日付の差（日数）
 const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 86400000);
 
-// その日が何週目か・軽い週か（通常 N 週 → 軽い週 1週 の繰り返し）
-export function weekInfo(c, date) {
+// その日が何周目か・軽い週か（重い日 N 回 → 軽い週 1周 の繰り返し）
+// 1周＝重い日から次の重い日の前まで。t＝その日の種類（重い日なら新しい周の始まり）
+// 数えるのは始めた日（数え直した日）からの重い日。left＝軽い週までにやる通常の重い日の回数（今日の分を含む）
+export function weekInfo(c, date, t) {
   const start = c.start || date;
-  const wk = Math.max(0, Math.floor(daysBetween(start, date) / 7));
-  const pos = wk % (c.deload + 1);
-  return { wk, deload: pos === c.deload, left: c.deload - pos };   // left＝軽い週まであと何週（0なら今が軽い週）
+  const h = Object.keys(c.log).filter(d => d >= start && d < date && c.log[d].t === 'H').length;
+  const round = Math.max(0, t === 'H' ? h : h - 1);
+  const pos = round % (c.deload + 1);
+  return { pos, deload: pos === c.deload, left: c.deload - pos - (t === 'H' ? 0 : 1) };
 }
+// カードに出す「軽い週まで」の一言
+function weekText(c, wi) {
+  if (wi.deload) return '軽い週（セット数は半分）';
+  return wi.left > 0 ? `軽い週まで あと重い日${wi.left}回` : '次の重い日から軽い週';
+}
+const SKIP_GAP = 3;   // 前回から3日後以降（＝2日以上休んだ）なら軽い日を飛ばす
 
 // 次の回の種類。ベンチは最後のベンチの回（重・中・軽）の次。
 // 脚の日を出すときは、最後の回が重い日（その後に脚の日がまだ無い）なら脚の日。
@@ -80,7 +92,10 @@ function nextType(c, date, legs) {
   const prev = Object.keys(c.log).filter(d => d < date).sort();
   const lastB = [...prev].reverse().find(d => c.log[d].t !== 'S');
   const nb = lastB ? ORDER[(ORDER.indexOf(c.log[lastB].t) + 1) % 3] : 'H';
-  if (legs && lastB && c.log[lastB].t === 'H' && prev[prev.length - 1] === lastB) return { t: 'S', nb };
+  const last = prev[prev.length - 1];
+  if (legs && lastB && c.log[lastB].t === 'H' && last === lastB) return { t: 'S', nb };
+  // 2日以上休んだあとの軽い日は飛ばして重い日（rest＝休んだ日数）
+  if (nb === 'L' && last && daysBetween(last, date) >= SKIP_GAP) return { t: 'H', nb: 'H', rest: daysBetween(last, date) - 1 };
   return { t: nb, nb };
 }
 
@@ -97,15 +112,16 @@ export function sessionFor(c, date, sq = null) {
     if (t === 'S') w = sq.w;
     else w = pk && pk.w != null && pk.t === t ? pk.w : weightOf(c.top, t);   // 一度済みにした日は、その日の重さのまま
   }
-  const wi = weekInfo(c, date);
+  const wi = weekInfo(c, date, t);
+  const rest = !lg && t === 'H' && nx.rest ? nx.rest : 0;   // 軽い日を飛ばした日（休んだ日数）
   if (t === 'S') {
     const s = lg && lg.s ? lg.s : (wi.deload ? Math.ceil(SQ_S / 2) : SQ_S);
     return { t, w, r: SQ_R, min: SQ_MIN, s, label: LEG.label, how: LEG.how, fixed, deload: wi.deload, nb: nx.nb,
-      exId: lg ? (lg.ex ?? sq?.ex.id ?? null) : sq.ex.id };
+      exId: lg ? (lg.ex ?? sq?.ex.id ?? null) : sq.ex.id, wi };
   }
   const ty = TYPES[t];
   const s = lg && lg.s ? lg.s : (wi.deload ? Math.ceil(ty.s / 2) : ty.s);
-  return { t, w, r: ty.r, min: ty.min, s, label: ty.label, how: ty.how, fixed, deload: wi.deload, nb: nx.nb };
+  return { t, w, r: ty.r, min: ty.min, s, label: ty.label, how: ty.how, fixed, deload: wi.deload, nb: nx.nb, rest, wi };
 }
 
 // その日の種類を、実際にやった種目で決め直す（手で種類を選んだ日・済みの日はそのまま）
@@ -265,7 +281,7 @@ async function accRowsFor(c, it, ex, exList, dlEx, date, rows) {
     accRows.push({ ex: dlEx, name: dlEx.name, w: dw.w, r: DL_R, s: ds, n: dn,
       txt: (dw.w == null ? '重さは自分で' : fmt(dw.w, 1) + 'kg') + ' × ' + DL_MIN + '〜' + DL_R + '回 × ' + ds + 'セット',
       note: dw.up ? '前回 ' + fmt(dw.prev, 1) + 'kg で' + DL_R + '回×' + DL_S + 'そろった → +' + DL_STEP + 'kg'
-        : DL_S + 'セットとも' + DL_R + '回できたら +' + DL_STEP + 'kg' });
+        : (it.deload ? KEEP : DL_S + 'セットとも' + DL_R + '回できたら +' + DL_STEP + 'kg') });
   }
   // 背中（中の日・デッドリフトのあと）：ワンハンドロー → ローロー
   if (it.t === 'M') for (const R of ROWS) {
@@ -278,7 +294,7 @@ async function accRowsFor(c, it, ex, exList, dlEx, date, rows) {
     accRows.push({ ex: rx, name: rx.name, w: rw.w, r: ACC_R, s: rs, n: rn,
       txt: (rw.w == null ? '重さは自分で' : rw.up && !R.step ? '前回より1段重く' : fmt(rw.w, 1) + 'kg') + ' × ' + ACC_R + '回 × ' + rs + 'セット',
       note: rw.up ? '前回 ' + fmt(rw.prev, 1) + 'kg で' + ACC_TOP + '回×' + ACC_S + 'そろった → ' + up
-        : ACC_S + 'セットとも' + ACC_TOP + '回できたら ' + up });
+        : (it.deload ? KEEP : ACC_S + 'セットとも' + ACC_TOP + '回できたら ' + up) });
   }
   if (acc.on && it.t === 'H') {
     // バックオフ：本体の重さ未満・バックオフの重さ以上・8回以上のセットを数える（本体のセットは数えない）
@@ -294,7 +310,7 @@ async function accRowsFor(c, it, ex, exList, dlEx, date, rows) {
       accRows.push({ ex: ax, name: ax.name, w: aw.w, r: ACC_R, s: as, n: an,
         txt: (aw.w == null ? '重さは自分で' : fmt(aw.w, 1) + 'kg') + ' × ' + ACC_R + '回 × ' + as + 'セット',
         note: aw.up ? '前回 ' + fmt(aw.prev, 1) + 'kg で' + ACC_TOP + '回×' + ACC_S + 'そろった → +' + DB_STEP + 'kg'
-          : ACC_S + 'セットとも' + ACC_TOP + '回できたら +' + DB_STEP + 'kg' });
+          : (it.deload ? KEEP : ACC_S + 'セットとも' + ACC_TOP + '回できたら +' + DB_STEP + 'kg') });
     }
   }
   // 三頭筋（中の日＝3セット／重い日＝設定でオンなら軽めに2セット／軽い日は出さない）
@@ -308,7 +324,7 @@ async function accRowsFor(c, it, ex, exList, dlEx, date, rows) {
       accRows.push({ ex: tex, name: tex.name, w: tw.w, r: ACC_R, s: ts, n: tn,
         txt: (tw.w == null ? '重さは自分で' : fmt(tw.w, 1) + 'kg') + ' × ' + ACC_R + '回 × ' + ts + 'セット',
         note: (it.t === 'H' ? '重い日は2セットだけ・' : '') + (tw.up ? '前回 ' + fmt(tw.prev, 1) + 'kg で' + ACC_TOP + '回×' + TX_S + 'そろった → +' + TX_STEP + 'kg'
-          : TX_S + 'セットとも' + ACC_TOP + '回できたら +' + TX_STEP + 'kg') });
+          : (it.deload ? KEEP : TX_S + 'セットとも' + ACC_TOP + '回できたら +' + TX_STEP + 'kg')) });
     }
   }
   return accRows;
@@ -364,7 +380,7 @@ export async function mountCard(el, date, rows, onRecord) {
   const mainEx = isLeg ? (exList.find(x => x.id === it.exId) || sqEx) : ex;
   if (isLeg && !mainEx) { el.innerHTML = ''; return; }   // 脚の日の種目が消された
   const fin = n >= it.s, shown = Math.min(n, it.s);
-  const wi = weekInfo(c, date);
+  const wi = it.wi;
 
   const accRows = await accRowsFor(c, it, ex, exList, dlEx, date, rows);
   const accHtml = accHtmlOf(accRows, false);
@@ -400,11 +416,11 @@ export async function mountCard(el, date, rows, onRecord) {
       <div class="wave-hist">${recent.map(d => `<div><span>${d.slice(5).replace('-', '/')}</span><span>${labelOf(c.log[d].t)}</span><b>${c.log[d].w == null ? '—' : fmt(c.log[d].w, 1) + 'kg'}</b></div>`).join('')}</div>
     </details>` : '';
 
-  const weekTxt = wi.deload ? '軽い週（セット数は半分）' : `${wi.wk + 1}週目・軽い週まであと${wi.left}週`;
+  const weekTxt = weekText(c, wi);
   // 脚の日：重さの決め方の一言（前回の重さを引き継ぎ、8回×3そろったら +5kg）
   const legNote = !isLeg ? '' : it.fixed ? '' : sqW && sqW.up
     ? `前回 ${fmt(sqW.prev, 1)}kg で${SQ_R}回×${SQ_S}そろった → +${SQ_STEP}kg`
-    : `${SQ_S}セットとも${SQ_R}回できたら +${SQ_STEP}kg`;
+    : it.deload ? KEEP : `${SQ_S}セットとも${SQ_R}回できたら +${SQ_STEP}kg`;
   const mainTxt = isLeg
     ? `${it.w == null ? '重さは自分で' : fmt(it.w, 1) + 'kg'} × ${it.min}〜${it.r}回 × ${it.s}セット`
     : `${fmt(it.w, 1)}kg × ${it.r}回 × ${it.s}セット`;
@@ -413,6 +429,7 @@ export async function mountCard(el, date, rows, onRecord) {
       <span class="smo-ex">${esc(mainEx.name)}</span></div>
     <div class="smo-main">${mainTxt}</div>
     <div class="smo-sub wave-how">${esc(it.how)}${legNote ? '・' + esc(legNote) : ''}</div>
+    ${it.rest ? `<div class="smo-sub wave-skip">前回から${it.rest}日休んだので、軽い日は飛ばして重い日にしました</div>` : ''}
     <div class="smo-bars">${Array.from({ length: it.s }, (_, k) => `<span class="${k < shown ? 'on' : ''}"></span>`).join('')}</div>
     <div class="smo-sub">${fin ? '<span class="smo-fin">✓ 今日の分は完了</span>' : `${shown} / ${it.s} セット済み`}・${weekTxt}</div>
     ${fin ? '' : '<button class="btn btn-big" id="wave-rec">記録する</button>'}
@@ -484,20 +501,21 @@ async function mountPlan(el, c, date) {
   const isLeg = it.t === 'S';
   const mainEx = isLeg ? (exList.find(x => x.id === it.exId) || sqEx) : ex;
   if (!mainEx) { el.innerHTML = ''; return; }
-  const wi = weekInfo(c, date);
+  const wi = it.wi;
   const accHtml = accHtmlOf(await accRowsFor(c, it, ex, exList, dlEx, date, []), true);
   const legNote = !isLeg ? '' : sqW && sqW.up
     ? `前回 ${fmt(sqW.prev, 1)}kg で${SQ_R}回×${SQ_S}そろった → +${SQ_STEP}kg`
-    : `${SQ_S}セットとも${SQ_R}回できたら +${SQ_STEP}kg`;
+    : it.deload ? KEEP : `${SQ_S}セットとも${SQ_R}回できたら +${SQ_STEP}kg`;
   const mainTxt = isLeg
     ? `${it.w == null ? '重さは自分で' : fmt(it.w, 1) + 'kg'} × ${it.min}〜${it.r}回 × ${it.s}セット`
     : `${fmt(it.w, 1)}kg × ${it.r}回 × ${it.s}セット`;
-  const weekTxt = wi.deload ? '軽い週（セット数は半分）' : `${wi.wk + 1}週目・軽い週まであと${wi.left}週`;
+  const weekTxt = weekText(c, wi);
   el.innerHTML = `<div class="card smo-card wave-card wave-plan">
     <div class="smo-head"><span class="smo-badge">予定・${isLeg ? LEG.label + '（ベンチは休み）' : 'ベンチ ' + it.label}${it.deload ? '・軽い週' : ''}</span>
       <span class="smo-ex">${esc(mainEx.name)}</span></div>
     <div class="smo-main">${mainTxt}</div>
     <div class="smo-sub wave-how">${esc(it.how)}${legNote ? '・' + esc(legNote) : ''}</div>
+    ${it.rest ? `<div class="smo-sub wave-skip">前回から${it.rest}日休んだので、軽い日は飛ばして重い日にしました</div>` : ''}
     <div class="smo-sub">${n === 1 ? '今日の次の回' : n + '回先'}・${weekTxt}</div>
     ${accHtml}
     <div class="hint">今日の分をやって、そのあと1日1回ずつ進めた場合の予定です（休むと後ろへずれます）。重さは今の記録から出しているので、当日に変わることがあります。記録は当日のカードから。</div>
@@ -554,7 +572,8 @@ async function openSetup() {
     </label>
     <div class="hint" id="wave-est"></div>
     <label style="margin-top:12px">重さを上げる幅${segmented('wave-inc', [{ v: '2.5', label: '2.5kg' }, { v: '5', label: '5kg' }], String(c.inc))}</label>
-    <label style="margin-top:12px">軽い週（セット半分）を入れる間隔${segmented('wave-dl', [4, 5, 6].map(n => ({ v: String(n), label: `${n}週ごと` })), String(c.deload))}</label>
+    <label style="margin-top:12px">軽い週（セット半分）を入れる間隔${segmented('wave-dl', [4, 5, 6].map(n => ({ v: String(n), label: `重い日${n}回ごと` })), String(c.deload))}</label>
+    <p class="hint">週の数ではなく、やった重い日の回数で数えます（行く回数が少ない時期は遅め、多い時期は早めに来ます）。</p>
     <div class="wave-acc-set"><div class="wave-acc-h">この後に足すもの（「やれたら」の扱い）</div>
       <label class="check-line"><input type="checkbox" id="wave-acc-H"${accConf(c).H.on ? ' checked' : ''}>重い日：バックオフ（約85% × 8〜10回 × 2セット）</label>
       ${['M', 'L'].map(t => { const a = accConf(c)[t], x = findAccEx(list, a.exId); return `
@@ -581,8 +600,8 @@ async function openSetup() {
     </div>
     <div class="smo-preview" id="wave-prev"></div>
     <button class="btn btn-big" id="wave-save">保存する</button>
-    <button class="btn-ghost" id="wave-restart">週の数え直し（今日を1週目にする）</button>
-    <p class="hint">重→（脚の日）→中→軽の順に、記録した回の順番で進みます（休んでもずれません）。その日のセットを重さ以上・回数以上で記録し終えると自動で「済み」になります。重い日に5回×5セットが余力を残してそろったら、カードに「重さを上げる」ボタンが出ます。スモロフJr.と同時には使えません（こちらをオンにするとスモロフJr.はオフになります）。</p>`);
+    <button class="btn-ghost" id="wave-restart">軽い週の数え直し（ここから数える）</button>
+    <p class="hint">重→（脚の日）→中→軽の順に、記録した回の順番で進みます（休んでもずれません）。前回から2日以上休んだ日は、軽い日を飛ばして重い日になります（軽い日は疲れを抜くための日なので）。その日のセットを重さ以上・回数以上で記録し終えると自動で「済み」になります。重い日に5回×5セットが余力を残してそろったら、カードに「重さを上げる」ボタンが出ます。スモロフJr.と同時には使えません（こちらをオンにするとスモロフJr.はオフになります）。</p>`);
 
   const topEl = body.querySelector('#wave-top'), exEl = body.querySelector('#wave-ex');
   // 記録からの推定（推定の最大 × 0.88 を重い日の目安に）
@@ -641,6 +660,6 @@ async function openSetup() {
   body.querySelector('#wave-restart').onclick = async () => {
     const cc = await collect(); if (!cc) return;
     cc.start = todayStr();
-    await store(cc, '今日を1週目にしました');
+    await store(cc, '軽い週までの数を、今日から数え直します');
   };
 }
