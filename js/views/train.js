@@ -50,7 +50,8 @@ export async function render(root) {
       </span>
       <span class="chev">›</span>
     </button>` : ''}
-    ${date === todayStr() ? '<div id="wave-mount"></div><div id="smo-mount"></div><div id="timer-mount"></div>' : ''}
+    ${date === todayStr() ? '<div id="wave-mount"></div><div id="smo-mount"></div><div id="timer-mount"></div>'
+      : date > todayStr() ? '<div id="wave-mount"></div>' : ''}
 
     ${burn ? `
     <div class="card burn-card">

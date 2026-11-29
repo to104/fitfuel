@@ -1074,3 +1074,6 @@ details.smo-list[open] summary::before { content: "▾ "; }
 .wave-acc-rec { width: auto; flex: none; padding: 8px 16px; margin: 0; }
 .wave-acc-set { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
 .wave-acc-set select { margin: 4px 0 8px; }
+/* 明日以降の予定のカード（見るだけ）＝枠を点線にして今日のカードと見分ける */
+.wave-plan { border-style: dashed; }
+.wave-plan .hint { margin-top: 12px; }

@@ -252,49 +252,10 @@ async function estimateMax(exId) {
   return Math.max(...use.map(s => e1rm(s.weight, s.reps)));
 }
 
-// ============================================================
-// トレ画面のカード（今日・設定オンのときだけ）
-// onRecord(ex, existing, proposal)＝train.js のセット入力シートを開く関数
-// ============================================================
-export async function mountCard(el, date, rows, onRecord) {
-  const c = await getConf();
-  if (!c.on || date !== todayStr()) { el.innerHTML = ''; return; }
-  const { ex } = await resolveEx(c);
-  if (!ex) {
-    el.innerHTML = `<div class="card smo-card"><span class="smo-badge">重・中・軽</span>
-      <div class="hint">種目が見つかりません。設定→ベンチのプログラム で種目を選んでください。</div></div>`;
-    return;
-  }
-  let dirty = false;
-  if (c.exId !== ex.id) { c.exId = ex.id; dirty = true; }
-  if (!c.start) { c.start = date; dirty = true; }
-  const exList = await db.all('exercises');
-  const { sqEx, dlEx } = await bigLifts(c, exList);
-  if (await syncPast(c, ex, sqEx, date)) dirty = true;
-  const sqW = sqEx ? await accWeight(sqEx.id, date, SQ_STEP, SQ_R, SQ_S) : null;
-  const sq = sqEx ? { ex: sqEx, w: sqW.w } : null;
-
-  // 記録の数に合わせて、その日の「済み」を自動で付け外しする
-  let it = decide(c, date, rows, ex, sq);
-  const mainId = idOf(it, ex);
-  let good = mainId == null ? [] : goodSets(rows, mainId, it), n = good.length;
-  if (n >= it.s && !c.log[date]) { c.log[date] = logOf(it); dirty = true; }
-  else if (n < it.s && c.log[date]) {
-    // 外すときは、その日の種類と重さを覚えておく（重さを上げた後にセットを消しても、今日の重さは変わらない）
-    const lg = c.log[date]; c.pick = { date, t: lg.t, w: lg.w, auto: true };
-    delete c.log[date]; dirty = true;
-  }
-  if (dirty) await saveConf(c);
-  it = decide(c, date, rows, ex, sq);
-  // 付け外しで種類が変わったときは、数え直す（スクワットの本数がベンチの欄に出ないように）
-  { const id2 = idOf(it, ex); good = id2 == null ? [] : goodSets(rows, id2, it); n = good.length; }
+// この後に足すもの（「やれたら」の扱い＝本体の済み・回の順番には影響させない）
+// rows＝その日の記録（予定の日は空）。戻り値＝[{ ex, name, w, r, s, n, txt, note }]
+async function accRowsFor(c, it, ex, exList, dlEx, date, rows) {
   const isLeg = it.t === 'S';
-  const mainEx = isLeg ? (exList.find(x => x.id === it.exId) || sqEx) : ex;
-  if (isLeg && !mainEx) { el.innerHTML = ''; return; }   // 脚の日の種目が消された
-  const fin = n >= it.s, shown = Math.min(n, it.s);
-  const wi = weekInfo(c, date);
-
-  // この後に足すもの（「やれたら」の扱い＝本体の済み・回の順番には影響させない）
   const acc = isLeg ? { on: false } : accConf(c)[it.t], accRows = [];
   const setsOf = id => rows.filter(w => w.exerciseId === id).flatMap(w => w.sets);
   // デッドリフト（中の日・ベンチのすぐあと）
@@ -350,12 +311,63 @@ export async function mountCard(el, date, rows, onRecord) {
           : TX_S + 'セットとも' + ACC_TOP + '回できたら +' + TX_STEP + 'kg') });
     }
   }
-  const accHtml = accRows.length ? `<div class="wave-acc"><div class="wave-acc-h">この後に足す</div>${accRows.map((a, k) => {
+  return accRows;
+}
+// 足すものの一覧の HTML（plan＝予定の日：記録ボタンと済みの数は出さない）
+function accHtmlOf(accRows, plan) {
+  return accRows.length ? `<div class="wave-acc"><div class="wave-acc-h">この後に足す</div>${accRows.map((a, k) => {
     const ok = a.n >= a.s;
     return `<div class="wave-acc-row"><div class="wave-acc-txt"><b>${esc(a.name)}</b><span>${a.txt}</span>
-      <small>${ok ? '<span class="smo-fin">✓ 済み</span>' : `${Math.min(a.n, a.s)} / ${a.s} セット`}・${esc(a.note)}</small></div>
-      ${ok ? '' : `<button class="btn-ghost wave-acc-rec" data-acc="${k}">記録</button>`}</div>`;
+      <small>${plan ? '' : (ok ? '<span class="smo-fin">✓ 済み</span>' : `${Math.min(a.n, a.s)} / ${a.s} セット`) + '・'}${esc(a.note)}</small></div>
+      ${ok || plan ? '' : `<button class="btn-ghost wave-acc-rec" data-acc="${k}">記録</button>`}</div>`;
   }).join('')}</div>` : '';
+}
+
+// ============================================================
+// トレ画面のカード（今日・設定オンのときだけ）
+// onRecord(ex, existing, proposal)＝train.js のセット入力シートを開く関数
+// ============================================================
+export async function mountCard(el, date, rows, onRecord) {
+  const c = await getConf();
+  if (!c.on || date < todayStr()) { el.innerHTML = ''; return; }
+  if (date > todayStr()) return mountPlan(el, c, date);
+  const { ex } = await resolveEx(c);
+  if (!ex) {
+    el.innerHTML = `<div class="card smo-card"><span class="smo-badge">重・中・軽</span>
+      <div class="hint">種目が見つかりません。設定→ベンチのプログラム で種目を選んでください。</div></div>`;
+    return;
+  }
+  let dirty = false;
+  if (c.exId !== ex.id) { c.exId = ex.id; dirty = true; }
+  if (!c.start) { c.start = date; dirty = true; }
+  const exList = await db.all('exercises');
+  const { sqEx, dlEx } = await bigLifts(c, exList);
+  if (await syncPast(c, ex, sqEx, date)) dirty = true;
+  const sqW = sqEx ? await accWeight(sqEx.id, date, SQ_STEP, SQ_R, SQ_S) : null;
+  const sq = sqEx ? { ex: sqEx, w: sqW.w } : null;
+
+  // 記録の数に合わせて、その日の「済み」を自動で付け外しする
+  let it = decide(c, date, rows, ex, sq);
+  const mainId = idOf(it, ex);
+  let good = mainId == null ? [] : goodSets(rows, mainId, it), n = good.length;
+  if (n >= it.s && !c.log[date]) { c.log[date] = logOf(it); dirty = true; }
+  else if (n < it.s && c.log[date]) {
+    // 外すときは、その日の種類と重さを覚えておく（重さを上げた後にセットを消しても、今日の重さは変わらない）
+    const lg = c.log[date]; c.pick = { date, t: lg.t, w: lg.w, auto: true };
+    delete c.log[date]; dirty = true;
+  }
+  if (dirty) await saveConf(c);
+  it = decide(c, date, rows, ex, sq);
+  // 付け外しで種類が変わったときは、数え直す（スクワットの本数がベンチの欄に出ないように）
+  { const id2 = idOf(it, ex); good = id2 == null ? [] : goodSets(rows, id2, it); n = good.length; }
+  const isLeg = it.t === 'S';
+  const mainEx = isLeg ? (exList.find(x => x.id === it.exId) || sqEx) : ex;
+  if (isLeg && !mainEx) { el.innerHTML = ''; return; }   // 脚の日の種目が消された
+  const fin = n >= it.s, shown = Math.min(n, it.s);
+  const wi = weekInfo(c, date);
+
+  const accRows = await accRowsFor(c, it, ex, exList, dlEx, date, rows);
+  const accHtml = accHtmlOf(accRows, false);
 
   // 重い日を終えたときの「上げる」案内
   let raise = '';
@@ -445,6 +457,51 @@ export async function mountCard(el, date, rows, onRecord) {
   };
   const keep = el.querySelector('#wave-keep');
   if (keep) keep.onclick = () => { keep.closest('.wave-up').innerHTML = `次も ${fmt(it.w, 1)}kg のまま（設定でいつでも変えられます）`; };
+}
+
+// ============================================================
+// 明日以降の日：予定のカード（見るだけ・記録は当日のカードから）
+// 今日の分をやって、そのあと1日1回ずつ進めた場合の回を出す（回の順番で決めるので、休めば後ろへずれる）。
+// 記録・設定は書き換えない（今日のカードが保存する）。
+// ============================================================
+async function mountPlan(el, c, date) {
+  const today = todayStr();
+  const { ex } = await resolveEx(c);
+  if (!ex) { el.innerHTML = ''; return; }
+  if (!c.start) c.start = today;
+  const exList = await db.all('exercises');
+  const { sqEx, dlEx } = await bigLifts(c, exList);
+  await syncPast(c, ex, sqEx, today);
+  const sqW = sqEx ? await accWeight(sqEx.id, date, SQ_STEP, SQ_R, SQ_S) : null;
+  const sq = sqEx ? { ex: sqEx, w: sqW.w } : null;
+  // 今日〜前の日まで、まだ済みでない日は「その日の回をやった」ことにして進める（メモリの上だけ）
+  const todayRows = await db.byDate('workouts', today);
+  let n = 0;
+  for (let d = today; d < date; d = addDays(d, 1), n++) {
+    if (!c.log[d]) c.log[d] = logOf(d === today ? decide(c, d, todayRows, ex, sq) : sessionFor(c, d, sq));
+  }
+  const it = sessionFor(c, date, sq);
+  const isLeg = it.t === 'S';
+  const mainEx = isLeg ? (exList.find(x => x.id === it.exId) || sqEx) : ex;
+  if (!mainEx) { el.innerHTML = ''; return; }
+  const wi = weekInfo(c, date);
+  const accHtml = accHtmlOf(await accRowsFor(c, it, ex, exList, dlEx, date, []), true);
+  const legNote = !isLeg ? '' : sqW && sqW.up
+    ? `前回 ${fmt(sqW.prev, 1)}kg で${SQ_R}回×${SQ_S}そろった → +${SQ_STEP}kg`
+    : `${SQ_S}セットとも${SQ_R}回できたら +${SQ_STEP}kg`;
+  const mainTxt = isLeg
+    ? `${it.w == null ? '重さは自分で' : fmt(it.w, 1) + 'kg'} × ${it.min}〜${it.r}回 × ${it.s}セット`
+    : `${fmt(it.w, 1)}kg × ${it.r}回 × ${it.s}セット`;
+  const weekTxt = wi.deload ? '軽い週（セット数は半分）' : `${wi.wk + 1}週目・軽い週まであと${wi.left}週`;
+  el.innerHTML = `<div class="card smo-card wave-card wave-plan">
+    <div class="smo-head"><span class="smo-badge">予定・${isLeg ? LEG.label + '（ベンチは休み）' : 'ベンチ ' + it.label}${it.deload ? '・軽い週' : ''}</span>
+      <span class="smo-ex">${esc(mainEx.name)}</span></div>
+    <div class="smo-main">${mainTxt}</div>
+    <div class="smo-sub wave-how">${esc(it.how)}${legNote ? '・' + esc(legNote) : ''}</div>
+    <div class="smo-sub">${n === 1 ? '今日の次の回' : n + '回先'}・${weekTxt}</div>
+    ${accHtml}
+    <div class="hint">今日の分をやって、そのあと1日1回ずつ進めた場合の予定です（休むと後ろへずれます）。重さは今の記録から出しているので、当日に変わることがあります。記録は当日のカードから。</div>
+  </div>`;
 }
 
 // ============================================================
