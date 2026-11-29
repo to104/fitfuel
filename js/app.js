@@ -16,7 +16,7 @@ import * as coachView from './views/coach.js';
 import * as chatView from './views/chat.js';
 import { initSync } from './sync.js';
 
-export const APP_VER = '1.46.0';
+export const APP_VER = '1.47.0';
 
 // 文字の大きさ（100〜140%）。画面（.view）と下から出るシート（.sheet）をまとめて同じ倍率で拡大する（CSSの --fz）。
 // 端末ごとの設定＝localStorage に置く（スマホとPCで別々の大きさ・同期しない）。タブバーは拡大しない（5つが収まらなくなる）
@@ -27,6 +27,28 @@ export function applyFontScale(pct) {
   else document.documentElement.style.setProperty('--fz', String(pct / 100));
 }
 applyFontScale(fontScale());
+// 大きさを変える（各画面の上の「あ− あ＋」と設定のスライドバーの共通）。表示中の％・スライドバーもそろえる
+export function setFontScale(pct) {
+  const v = Math.min(140, Math.max(100, pct));
+  localStorage.setItem(FS_KEY, String(v));
+  applyFontScale(v);
+  document.querySelectorAll('.fz-val, #font-reset').forEach(e => { e.textContent = `${v}%`; });
+  const sl = document.getElementById('font-scale');
+  if (sl) sl.value = v;
+  document.querySelectorAll('[data-fz]').forEach(b => { b.disabled = +b.dataset.fz < 0 ? v <= 100 : v >= 140; });
+}
+// 各画面の一番上の右端に「あ− 120% あ＋」（10%刻み・設定のスライドバーで5%刻みにした値も10%の区切りへ寄せる）
+function mountFontCtl(root) {
+  const v = fontScale();
+  root.insertAdjacentHTML('afterbegin', `<div class="fz-ctl">
+    <button class="fz-btn" data-fz="-10" aria-label="文字を小さく"${v <= 100 ? ' disabled' : ''}>あ−</button>
+    <span class="fz-val">${v}%</span>
+    <button class="fz-btn" data-fz="10" aria-label="文字を大きく"${v >= 140 ? ' disabled' : ''}>あ＋</button></div>`);
+  root.querySelectorAll('.fz-ctl [data-fz]').forEach(b => b.onclick = () => {
+    const cur = fontScale();
+    setFontScale(+b.dataset.fz > 0 ? Math.floor(cur / 10) * 10 + 10 : Math.ceil(cur / 10) * 10 - 10);
+  });
+}
 
 // アプリ全体で共有する状態（いま開いているタブ・日付など）
 export const state = {
@@ -124,6 +146,7 @@ export async function refresh() {
   await train.applyAccent(['train', 'coach', 'chat'].includes(state.tab));
   try {
     await VIEWS[state.tab].render(document.getElementById('view'));
+    mountFontCtl(document.getElementById('view'));
   } catch (err) {
     console.error(err);
     document.getElementById('view').innerHTML =

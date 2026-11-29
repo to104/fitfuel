@@ -1097,3 +1097,12 @@ details.smo-list[open] summary::before { content: "▾ "; }
 /* 拡大すると高さ・下からの位置も倍になるので、倍率で割って元の位置に戻す */
 .sheet { max-height: calc(88vh / var(--fz, 1)); }
 .chat-bar { bottom: calc((67px + env(safe-area-inset-bottom)) / var(--fz, 1)); }
+/* 各画面の一番上の右端「あ− 120% あ＋」（app.js の mountFontCtl） */
+.fz-ctl { display: flex; justify-content: flex-end; align-items: center; gap: 6px; margin-bottom: -6px; }
+.fz-btn {
+  height: 30px; padding: 0 10px; border-radius: 9px; flex: none;
+  background: var(--card2); border: 1px solid var(--line); color: var(--text);
+  font-size: 14px; font-weight: 700;
+}
+.fz-btn:disabled { opacity: .35; }
+.fz-val { font-size: 13px; color: var(--sub); min-width: 40px; text-align: center; font-variant-numeric: tabular-nums; }
