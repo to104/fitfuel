@@ -1079,3 +1079,8 @@ details.smo-list[open] summary::before { content: "▾ "; }
 .wave-plan .hint { margin-top: 12px; }
 /* 軽い日を飛ばした日の一言（棒との間を空けて目立たせる） */
 .wave-skip { color: var(--accent); margin: 2px 0 8px; }
+/* 重・中・軽の設定シート：説明を大きく・濃く（老眼でも読めるように） */
+.wave-setup .hint { font-size: 15.5px; line-height: 1.65; color: var(--sub); }
+.wave-setup .check-line { font-size: 15.5px; line-height: 1.5; padding: 3px 0; }
+.wave-setup .wave-acc-h { font-size: 15px; }
+.wave-setup .smo-preview span { font-size: 15px; }

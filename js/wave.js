@@ -560,6 +560,7 @@ async function openSetup() {
   const { ex, list } = await resolveEx(c);
   const exId = ex?.id ?? null;
   const body = openSheet('重・中・軽（週3回）の設定', `
+    <div class="wave-setup">
     <label class="check-line"><input type="checkbox" id="wave-on"${c.on ? ' checked' : ''}>トレ画面に今日のメニューを出す</label>
     <label style="margin-top:12px">種目<select id="wave-ex">${list.map(x =>
       `<option value="${x.id}"${x.id === exId ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
@@ -601,7 +602,8 @@ async function openSetup() {
     <div class="smo-preview" id="wave-prev"></div>
     <button class="btn btn-big" id="wave-save">保存する</button>
     <button class="btn-ghost" id="wave-restart">軽い週の数え直し（ここから数える）</button>
-    <p class="hint">重→（脚の日）→中→軽の順に、記録した回の順番で進みます（休んでもずれません）。前回から2日以上休んだ日は、軽い日を飛ばして重い日になります（軽い日は疲れを抜くための日なので）。その日のセットを重さ以上・回数以上で記録し終えると自動で「済み」になります。重い日に5回×5セットが余力を残してそろったら、カードに「重さを上げる」ボタンが出ます。スモロフJr.と同時には使えません（こちらをオンにするとスモロフJr.はオフになります）。</p>`);
+    <p class="hint">重→（脚の日）→中→軽の順に、記録した回の順番で進みます（休んでもずれません）。前回から2日以上休んだ日は、軽い日を飛ばして重い日になります（軽い日は疲れを抜くための日なので）。その日のセットを重さ以上・回数以上で記録し終えると自動で「済み」になります。重い日に5回×5セットが余力を残してそろったら、カードに「重さを上げる」ボタンが出ます。スモロフJr.と同時には使えません（こちらをオンにするとスモロフJr.はオフになります）。</p>
+    </div>`);
 
   const topEl = body.querySelector('#wave-top'), exEl = body.querySelector('#wave-ex');
   // 記録からの推定（推定の最大 × 0.88 を重い日の目安に）
