@@ -236,6 +236,8 @@ export async function generateMenu({ dayKey, time, date = todayStr() }) {
     const p = await db.getSetting(k, {});
     if (p && p.on && p.exId != null) progEx.add(p.exId);
   }
+  // 重・中・軽のスクワット（脚の日）・デッドリフト（中の日）もプログラム側に任せる
+  for (const id of await (await import('./wave.js')).programExIds()) progEx.add(id);
   const day = DAY_TYPES.find(t => t.key === dayKey) || DAY_TYPES[0];
   const extras = (split.extras[day.key] || []).filter(p => !day.mains.includes(p));
 

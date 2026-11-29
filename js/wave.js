@@ -6,6 +6,8 @@
 //   軽い日＝重い日の 80%（2.5kg刻み）× 8回 × 3セット・フォームの練習
 // 上げ方（ダブルプログレッション＝回数を先にそろえ、そろったら重さを上げる）：
 //   重い日に「5回以上 × 5セット」が RPE8以下でそろったら、次の重い日から＋上げ幅（押して決める）。
+// 脚の日（初期オン）：重い日の次に1回、スクワットの日（ベンチは休み）。ベンチの順番には数えない。
+// デッドリフト（初期オン）：中の日の「この後に足す」の先頭。どちらも前回の重さを引き継ぐダブルプログレッション。
 // 軽い週（デロード）：通常の週を N 週やったら1週だけセット数を半分（重さはそのまま）。
 // 設定は settings ストアの 'benchWave' キー（＝ドライブ同期・バックアップの対象）。
 //   log＝日付 → { t:'H'|'M'|'L', w:その日の重さ }（その日の分を記録し終えたら自動で付く・セットを消すと外れる）
@@ -27,7 +29,14 @@ const DEF = { on: false, exId: null, top: 72.5, inc: 2.5, deload: 5, start: null
 // この後に足すもの（重い日＝同じ種目のバックオフ／中・軽の日＝ダンベル種目）。exId が null ならインクラインを名前で探す
 // TX＝三頭筋（トライセプスエクステンション）。中の日がメイン、重い日は軽めに2セット（初期はオフ）。
 // 軽い日は出さない（次の日が重い日＝三頭筋の疲れを残さない）。
-const ACC_DEF = { H: { on: true }, M: { on: true, exId: null }, L: { on: false, exId: null }, TX: { exId: null, M: true, H: false } };
+// SQ＝脚の日（重い日の次に1回・ベンチは休み）／DL＝デッドリフト（中の日のベンチのあと）。どちらも初期オン。
+// 並びは 重→脚→中(＋デッド)→軽→重…＝重い日の前の日に脚・背中を重くしない。
+const ACC_DEF = { H: { on: true }, M: { on: true, exId: null }, L: { on: false, exId: null }, TX: { exId: null, M: true, H: false },
+  SQ: { on: true, exId: null }, DL: { on: true, exId: null } };
+const LEG = { label: '脚の日', how: 'ベンチは休み・余力を1〜2回残す' };
+const SQ_R = 8, SQ_MIN = 6, SQ_S = 3, SQ_STEP = 5;          // スクワット＝前回の重さ × 6〜8回 × 3セット・8回×3そろったら +5kg
+const DL_R = 7, DL_MIN = 5, DL_S = 3, DL_STEP = 5;          // デッドリフト＝前回の重さ × 5〜7回 × 3セット・7回×3そろったら +5kg
+const labelOf = t => t === 'S' ? LEG.label : TYPES[t].label;
 const TX_STEP = 2.5, TX_S = 3, TX_S_H = 2;                  // 三頭筋＝前回の重さ × 10回 × 3セット（重い日は2）・12回×3そろったら +2.5kg
 const BO_P = 0.85, BO_R = 10, BO_MIN = 8, BO_S = 2;        // バックオフ＝重い日の約85% × 8〜10回 × 2セット
 const DB_STEP = 2, ACC_R = 10, ACC_TOP = 12, ACC_S = 3;     // ダンベル＝前回の重さ × 10回 × 3セット・12回×3そろったら +2kg
@@ -55,29 +64,59 @@ export function weekInfo(c, date) {
   return { wk, deload: pos === c.deload, left: c.deload - pos };   // left＝軽い週まであと何週（0なら今が軽い週）
 }
 
-// その日のメニュー（記録し終えた日は、その日の重さのまま固定）
-export function sessionFor(c, date) {
-  let t, w, fixed = false;
-  const lg = c.log[date];
-  if (lg) { t = lg.t; w = lg.w; fixed = true; }
-  else {
-    const pk = c.pick && c.pick.date === date ? c.pick : null;
-    if (pk) t = pk.t;
-    else {
-      const last = Object.keys(c.log).filter(d => d < date).sort().pop();
-      t = last ? ORDER[(ORDER.indexOf(c.log[last].t) + 1) % 3] : 'H';
-    }
-    w = pk && pk.w != null && pk.t === t ? pk.w : weightOf(c.top, t);   // 一度済みにした日は、その日の重さのまま
-  }
-  const ty = TYPES[t], wi = weekInfo(c, date);
-  const s = lg && lg.s ? lg.s : (wi.deload ? Math.ceil(ty.s / 2) : ty.s);
-  return { t, w, r: ty.r, min: ty.min, s, label: ty.label, how: ty.how, fixed, deload: wi.deload };
+// 次の回の種類。ベンチは最後のベンチの回（重・中・軽）の次。
+// 脚の日を出すときは、最後の回が重い日（その後に脚の日がまだ無い）なら脚の日。
+// 脚の日はベンチの順番には数えない（どこでやってもベンチの並びはずれない）。
+function nextType(c, date, legs) {
+  const prev = Object.keys(c.log).filter(d => d < date).sort();
+  const lastB = [...prev].reverse().find(d => c.log[d].t !== 'S');
+  const nb = lastB ? ORDER[(ORDER.indexOf(c.log[lastB].t) + 1) % 3] : 'H';
+  if (legs && lastB && c.log[lastB].t === 'H' && prev[prev.length - 1] === lastB) return { t: 'S', nb };
+  return { t: nb, nb };
 }
 
-// その日の記録のうち、重さ以上・最低回数以上のセット
+// その日のメニュー（記録し終えた日は、その日の重さのまま固定）
+// sq＝{ ex, w }（脚の日を出すとき＝スクワットの種目と今日の重さ。null なら脚の日は出さない）
+export function sessionFor(c, date, sq = null) {
+  let t, w, fixed = false;
+  const lg = c.log[date];
+  const nx = nextType(c, date, !!sq);
+  if (lg) { t = lg.t; w = lg.w; fixed = true; }
+  else {
+    const pk = c.pick && c.pick.date === date && (c.pick.t !== 'S' || sq) ? c.pick : null;
+    t = pk ? pk.t : nx.t;
+    if (t === 'S') w = sq.w;
+    else w = pk && pk.w != null && pk.t === t ? pk.w : weightOf(c.top, t);   // 一度済みにした日は、その日の重さのまま
+  }
+  const wi = weekInfo(c, date);
+  if (t === 'S') {
+    const s = lg && lg.s ? lg.s : (wi.deload ? Math.ceil(SQ_S / 2) : SQ_S);
+    return { t, w, r: SQ_R, min: SQ_MIN, s, label: LEG.label, how: LEG.how, fixed, deload: wi.deload, nb: nx.nb,
+      exId: lg ? (lg.ex ?? sq?.ex.id ?? null) : sq.ex.id };
+  }
+  const ty = TYPES[t];
+  const s = lg && lg.s ? lg.s : (wi.deload ? Math.ceil(ty.s / 2) : ty.s);
+  return { t, w, r: ty.r, min: ty.min, s, label: ty.label, how: ty.how, fixed, deload: wi.deload, nb: nx.nb };
+}
+
+// その日の種類を、実際にやった種目で決め直す（手で種類を選んだ日・済みの日はそのまま）
+//   脚の日の予定なのにベンチだけ記録した → ベンチの次の種類の日（脚の日は飛ばした）
+//   ベンチの予定なのにスクワットだけ記録した → 脚の日
+function decide(c, date, rows, ex, sq) {
+  const it = sessionFor(c, date, sq);
+  if (it.fixed || (c.pick && c.pick.date === date && !c.pick.auto)) return it;   // auto＝済みを外したときに自動で覚えた分（手で選んだのではない）
+  const has = id => rows.some(w => w.exerciseId === id && w.sets.length);
+  if (it.t === 'S' && has(ex.id) && !has(sq.ex.id)) return sessionFor({ ...c, pick: { date, t: it.nb } }, date, sq);
+  if (it.t !== 'S' && sq && !has(ex.id) && has(sq.ex.id)) return sessionFor({ ...c, pick: { date, t: 'S' } }, date, sq);
+  return it;
+}
+const idOf = (it, ex) => it.t === 'S' ? it.exId : ex.id;
+const logOf = it => it.t === 'S' ? { t: 'S', w: it.w, s: it.s, ex: it.exId } : { t: it.t, w: it.w, s: it.s };
+
+// その日の記録のうち、重さ以上・最低回数以上のセット（重さが決まっていないときは回数だけ見る）
 function goodSets(rows, exId, it) {
   return rows.filter(w => w.exerciseId === exId).flatMap(w => w.sets)
-    .filter(s => (s.weight || 0) >= it.w - 0.01 && (s.reps || 0) >= it.min);
+    .filter(s => (it.w == null ? (s.weight || 0) > 0 : (s.weight || 0) >= it.w - 0.01) && (s.reps || 0) >= it.min);
 }
 
 // 重い日の「上げてよい」判定：5回以上のセットが5本以上、そのどれも RPE8以下（未入力は余力ありとみなす）
@@ -90,19 +129,24 @@ function canRaise(sets) {
 
 // 過去の日（始めた日〜昨日）の記録から「済み」を付け直す。日付順に1日ずつ決めるので、回の順番も正しく進む。
 // 手で付けた印は無いので、記録が足りない日は外す。戻り値＝変わったか
-async function syncPast(c, exId, today) {
+async function syncPast(c, ex, sqEx, today) {
   const since = c.start && c.start > addDays(today, -60) ? c.start : addDays(today, -60);
   const byDate = {};
-  for (const w of await db.byIndex('workouts', 'exerciseId', exId)) {
+  const sqAll = sqEx ? await db.byIndex('workouts', 'exerciseId', sqEx.id) : [];
+  for (const w of [...await db.byIndex('workouts', 'exerciseId', ex.id), ...sqAll]) {
     if (w.date >= since && w.date < today) (byDate[w.date] ||= []).push(w);
   }
   let changed = false;
   const dates = new Set([...Object.keys(byDate), ...Object.keys(c.log).filter(d => d >= since && d < today)]);
   for (const d of [...dates].sort()) {
-    const lg = c.log[d];
-    const it = sessionFor(c, d);
-    const n = goodSets(byDate[d] || [], exId, it).length;
-    if (n >= it.s && !lg) { c.log[d] = { t: it.t, w: it.w, s: it.s }; changed = true; }
+    const lg = c.log[d], rows = byDate[d] || [];
+    // 脚の日の済みは、スクワットをオフにした・種目を替えたあとも残す（その種目の記録はここで読んでいないため）
+    if (lg && lg.t === 'S' && (!sqEx || lg.ex !== sqEx.id)) continue;
+    const sq = sqEx ? { ex: sqEx, w: liftFrom(sqAll, d, SQ_STEP, SQ_R, SQ_S).w } : null;
+    const it = decide(c, d, rows, ex, sq);
+    const id = idOf(it, ex);
+    const n = id == null ? 0 : goodSets(rows, id, it).length;
+    if (n >= it.s && !lg) { c.log[d] = logOf(it); changed = true; }
     else if (n < it.s && lg) { delete c.log[d]; changed = true; }
   }
   return changed;
@@ -111,7 +155,38 @@ async function syncPast(c, exId, today) {
 // 足すものの設定（古い保存データでも初期値で埋める）
 function accConf(c) {
   const a = c.acc || {};
-  return { H: { ...ACC_DEF.H, ...a.H }, M: { ...ACC_DEF.M, ...a.M }, L: { ...ACC_DEF.L, ...a.L }, TX: { ...ACC_DEF.TX, ...a.TX } };
+  return { H: { ...ACC_DEF.H, ...a.H }, M: { ...ACC_DEF.M, ...a.M }, L: { ...ACC_DEF.L, ...a.L }, TX: { ...ACC_DEF.TX, ...a.TX },
+    SQ: { ...ACC_DEF.SQ, ...a.SQ }, DL: { ...ACC_DEF.DL, ...a.DL } };
+}
+// スクワット（バーベル）を探す：ブルガリアン・シシー・ハックなどの別種目は拾わない
+function findSqEx(list, exId) {
+  if (exId === -1) return null;
+  return list.find(x => x.id === exId)
+    || list.find(x => x.name === 'スクワット')
+    || list.find(x => x.name.includes('スクワット') && !/ブルガリアン|シシー|ハック|フロント|ジャンプ|スプリット|ゴブレット|マシン|スミス/.test(x.name))
+    || null;
+}
+// デッドリフトを探す：ルーマニアン・スティフレッグなどは拾わない
+function findDlEx(list, exId) {
+  if (exId === -1) return null;
+  return list.find(x => x.id === exId)
+    || list.find(x => x.name === 'デッドリフト')
+    || list.find(x => x.name.includes('デッドリフト') && !/ルーマニアン|スティフ|ダンベル|ワンレッグ|片足/.test(x.name))
+    || null;
+}
+// 脚の日・デッドリフトを出すときの種目（オフ・見つからないときは null）
+async function bigLifts(c, list) {
+  const a = accConf(c);
+  list ||= await db.all('exercises');
+  return { sqEx: a.SQ.on ? findSqEx(list, a.SQ.exId) : null, dlEx: a.DL.on ? findDlEx(list, a.DL.exId) : null };
+}
+// AIトレーナーのメニューから外す種目（ベンチ・スクワット・デッドリフト）
+export async function programExIds() {
+  const c = await getConf();
+  if (!c.on) return [];
+  const { ex, list } = await resolveEx(c);
+  const { sqEx, dlEx } = await bigLifts(c, list);
+  return [ex, sqEx, dlEx].filter(Boolean).map(x => x.id);
 }
 // 三頭筋の種目の決定：未設定ならトライセプスエクステンションを名前で探す（-1＝「選ばない」を選んだ）
 function findTxEx(list, exId) {
@@ -132,14 +207,18 @@ function findAccEx(list, exId) {
     || null;
 }
 // ダンベル種目の重さ：前回（今日より前でいちばん新しい日）の最大の重さ。その重さで12回以上が3セットあれば +2kg
-async function accWeight(exId, today, step = DB_STEP) {
-  const ws = (await db.byIndex('workouts', 'exerciseId', exId)).filter(w => w.date < today);
+async function accWeight(exId, today, step = DB_STEP, top = ACC_TOP, nSets = ACC_S) {
+  return liftFrom(await db.byIndex('workouts', 'exerciseId', exId), today, step, top, nSets);
+}
+// 上の計算の本体（記録の一覧から）。top 回以上が nSets セットそろっていたら +step
+function liftFrom(all, today, step, top, nSets) {
+  const ws = all.filter(w => w.date < today);
   if (!ws.length) return { w: null };
   const last = ws.map(w => w.date).sort().pop();
   const sets = ws.filter(w => w.date === last).flatMap(w => w.sets).filter(x => x.weight > 0);
   if (!sets.length) return { w: null };
   const mx = Math.max(...sets.map(x => x.weight));
-  const up = sets.filter(x => x.weight >= mx - 0.01 && (x.reps || 0) >= ACC_TOP).length >= ACC_S;
+  const up = sets.filter(x => x.weight >= mx - 0.01 && (x.reps || 0) >= top).length >= nSets;
   return { w: up ? mx + step : mx, up, prev: mx };
 }
 
@@ -179,25 +258,44 @@ export async function mountCard(el, date, rows, onRecord) {
   let dirty = false;
   if (c.exId !== ex.id) { c.exId = ex.id; dirty = true; }
   if (!c.start) { c.start = date; dirty = true; }
-  if (await syncPast(c, ex.id, date)) dirty = true;
+  const exList = await db.all('exercises');
+  const { sqEx, dlEx } = await bigLifts(c, exList);
+  if (await syncPast(c, ex, sqEx, date)) dirty = true;
+  const sqW = sqEx ? await accWeight(sqEx.id, date, SQ_STEP, SQ_R, SQ_S) : null;
+  const sq = sqEx ? { ex: sqEx, w: sqW.w } : null;
 
   // 記録の数に合わせて、その日の「済み」を自動で付け外しする
-  let it = sessionFor(c, date);
-  const good = goodSets(rows, ex.id, it), n = good.length;
-  if (n >= it.s && !c.log[date]) { c.log[date] = { t: it.t, w: it.w, s: it.s }; dirty = true; }
+  let it = decide(c, date, rows, ex, sq);
+  const mainId = idOf(it, ex);
+  let good = mainId == null ? [] : goodSets(rows, mainId, it), n = good.length;
+  if (n >= it.s && !c.log[date]) { c.log[date] = logOf(it); dirty = true; }
   else if (n < it.s && c.log[date]) {
     // 外すときは、その日の種類と重さを覚えておく（重さを上げた後にセットを消しても、今日の重さは変わらない）
-    const lg = c.log[date]; c.pick = { date, t: lg.t, w: lg.w };
+    const lg = c.log[date]; c.pick = { date, t: lg.t, w: lg.w, auto: true };
     delete c.log[date]; dirty = true;
   }
   if (dirty) await saveConf(c);
-  it = sessionFor(c, date);
+  it = decide(c, date, rows, ex, sq);
+  // 付け外しで種類が変わったときは、数え直す（スクワットの本数がベンチの欄に出ないように）
+  { const id2 = idOf(it, ex); good = id2 == null ? [] : goodSets(rows, id2, it); n = good.length; }
+  const isLeg = it.t === 'S';
+  const mainEx = isLeg ? (exList.find(x => x.id === it.exId) || sqEx) : ex;
+  if (isLeg && !mainEx) { el.innerHTML = ''; return; }   // 脚の日の種目が消された
   const fin = n >= it.s, shown = Math.min(n, it.s);
   const wi = weekInfo(c, date);
 
   // この後に足すもの（「やれたら」の扱い＝本体の済み・回の順番には影響させない）
-  const acc = accConf(c)[it.t], accRows = [];
+  const acc = isLeg ? { on: false } : accConf(c)[it.t], accRows = [];
   const setsOf = id => rows.filter(w => w.exerciseId === id).flatMap(w => w.sets);
+  // デッドリフト（中の日・ベンチのすぐあと）
+  if (it.t === 'M' && dlEx) {
+    const dw = await accWeight(dlEx.id, date, DL_STEP, DL_R, DL_S), ds = it.deload ? Math.ceil(DL_S / 2) : DL_S;
+    const dn = setsOf(dlEx.id).filter(x => (dw.w == null ? (x.weight || 0) > 0 : (x.weight || 0) >= dw.w - 0.01) && (x.reps || 0) >= DL_MIN).length;
+    accRows.push({ ex: dlEx, name: dlEx.name, w: dw.w, r: DL_R, s: ds, n: dn,
+      txt: (dw.w == null ? '重さは自分で' : fmt(dw.w, 1) + 'kg') + ' × ' + DL_MIN + '〜' + DL_R + '回 × ' + ds + 'セット',
+      note: dw.up ? '前回 ' + fmt(dw.prev, 1) + 'kg で' + DL_R + '回×' + DL_S + 'そろった → +' + DL_STEP + 'kg'
+        : DL_S + 'セットとも' + DL_R + '回できたら +' + DL_STEP + 'kg' });
+  }
   if (acc.on && it.t === 'H') {
     // バックオフ：本体の重さ未満・バックオフの重さ以上・8回以上のセットを数える（本体のセットは数えない）
     const bw = r25(it.w * BO_P), bs = it.deload ? 1 : BO_S;
@@ -217,7 +315,7 @@ export async function mountCard(el, date, rows, onRecord) {
   }
   // 三頭筋（中の日＝3セット／重い日＝設定でオンなら軽めに2セット／軽い日は出さない）
   const tx = accConf(c).TX;
-  if (tx[it.t] && it.t !== 'L') {
+  if (!isLeg && tx[it.t] && it.t !== 'L') {
     const tex = findTxEx(await db.all('exercises'), tx.exId);
     if (tex) {
       const base = it.t === 'H' ? TX_S_H : TX_S, ts = it.deload ? Math.ceil(base / 2) : base;
@@ -250,26 +348,36 @@ export async function mountCard(el, date, rows, onRecord) {
   // 次回の予告（今日を終えたとき）
   let nextLine = '';
   if (fin) {
-    const nt = ORDER[(ORDER.indexOf(it.t) + 1) % 3], nty = TYPES[nt];
-    nextLine = `<div class="smo-sub">次回：${nty.label} ${fmt(weightOf(c.top, nt), 1)}kg × ${nty.r}回</div>`;
+    const nt = nextType(c, addDays(date, 1), !!sq).t;
+    nextLine = nt === 'S'
+      ? `<div class="smo-sub">次回：${LEG.label}（${esc(sqEx.name)}・ベンチは休み）</div>`
+      : `<div class="smo-sub">次回：${TYPES[nt].label} ${fmt(weightOf(c.top, nt), 1)}kg × ${TYPES[nt].r}回</div>`;
   }
 
   // 今日の種類を変えるボタン（まだ記録し終えていない日だけ）
+  const kinds = sq ? [...ORDER, 'S'] : ORDER;
   const switcher = it.fixed ? '' : `<div class="wave-switch"><span>今日の種類</span>${segmented('wave-t',
-    ORDER.map(t => ({ v: t, label: TYPES[t].label.replace('くらいの', 'の') })), it.t)}</div>`;
+    kinds.map(t => ({ v: t, label: labelOf(t).replace('くらいの', 'の') })), it.t)}</div>`;
 
   // 最近の回（新しい順に6回）
   const recent = Object.keys(c.log).sort().reverse().slice(0, 6);
   const hist = recent.length ? `<details class="smo-list"${histOpen ? ' open' : ''}><summary>最近の回</summary>
-      <div class="wave-hist">${recent.map(d => `<div><span>${d.slice(5).replace('-', '/')}</span><span>${TYPES[c.log[d].t].label}</span><b>${fmt(c.log[d].w, 1)}kg</b></div>`).join('')}</div>
+      <div class="wave-hist">${recent.map(d => `<div><span>${d.slice(5).replace('-', '/')}</span><span>${labelOf(c.log[d].t)}</span><b>${c.log[d].w == null ? '—' : fmt(c.log[d].w, 1) + 'kg'}</b></div>`).join('')}</div>
     </details>` : '';
 
   const weekTxt = wi.deload ? '軽い週（セット数は半分）' : `${wi.wk + 1}週目・軽い週まであと${wi.left}週`;
+  // 脚の日：重さの決め方の一言（前回の重さを引き継ぎ、8回×3そろったら +5kg）
+  const legNote = !isLeg ? '' : it.fixed ? '' : sqW && sqW.up
+    ? `前回 ${fmt(sqW.prev, 1)}kg で${SQ_R}回×${SQ_S}そろった → +${SQ_STEP}kg`
+    : `${SQ_S}セットとも${SQ_R}回できたら +${SQ_STEP}kg`;
+  const mainTxt = isLeg
+    ? `${it.w == null ? '重さは自分で' : fmt(it.w, 1) + 'kg'} × ${it.min}〜${it.r}回 × ${it.s}セット`
+    : `${fmt(it.w, 1)}kg × ${it.r}回 × ${it.s}セット`;
   el.innerHTML = `<div class="card smo-card wave-card">
-    <div class="smo-head"><span class="smo-badge">ベンチ ${it.label}${it.deload ? '・軽い週' : ''}</span>
-      <span class="smo-ex">${esc(ex.name)}</span></div>
-    <div class="smo-main">${fmt(it.w, 1)}kg × ${it.r}回 × ${it.s}セット</div>
-    <div class="smo-sub wave-how">${esc(it.how)}</div>
+    <div class="smo-head"><span class="smo-badge">${isLeg ? LEG.label + '（ベンチは休み）' : 'ベンチ ' + it.label}${it.deload ? '・軽い週' : ''}</span>
+      <span class="smo-ex">${esc(mainEx.name)}</span></div>
+    <div class="smo-main">${mainTxt}</div>
+    <div class="smo-sub wave-how">${esc(it.how)}${legNote ? '・' + esc(legNote) : ''}</div>
     <div class="smo-bars">${Array.from({ length: it.s }, (_, k) => `<span class="${k < shown ? 'on' : ''}"></span>`).join('')}</div>
     <div class="smo-sub">${fin ? '<span class="smo-fin">✓ 今日の分は完了</span>' : `${shown} / ${it.s} セット済み`}・${weekTxt}</div>
     ${fin ? '' : '<button class="btn btn-big" id="wave-rec">記録する</button>'}
@@ -281,10 +389,10 @@ export async function mountCard(el, date, rows, onRecord) {
   // 記録する：今日の記録があればその続き（次のセットを1行足して開く）、なければ1セット目を入れて開く
   const rec = el.querySelector('#wave-rec');
   if (rec) rec.onclick = () => {
-    const set = { weight: it.w, reps: it.r, rpe: '' };
-    const existing = rows.filter(w => w.exerciseId === ex.id).sort((a, b) => (b.ts || 0) - (a.ts || 0))[0];
-    if (existing) onRecord(ex, { ...existing, sets: [...existing.sets, set] }, null);
-    else onRecord(ex, null, [set]);
+    const set = { weight: it.w ?? '', reps: it.r, rpe: '' };
+    const existing = rows.filter(w => w.exerciseId === mainEx.id).sort((a, b) => (b.ts || 0) - (a.ts || 0))[0];
+    if (existing) onRecord(mainEx, { ...existing, sets: [...existing.sets, set] }, null);
+    else onRecord(mainEx, null, [set]);
   };
   el.querySelectorAll('[data-acc]').forEach(b => b.onclick = () => {
     const a = accRows[+b.dataset.acc];
@@ -323,7 +431,8 @@ export async function mountSettings(el) {
   const c = await getConf();
   const { ex, list } = await resolveEx(c);
   const today = todayStr();
-  const it = c.on ? sessionFor(c, today) : null;
+  const { sqEx } = await bigLifts(c, list);
+  const it = c.on ? sessionFor(c, today, sqEx ? { ex: sqEx, w: null } : null) : null;
   el.innerHTML = `<div class="card prog-card">
     <div class="card-head"><span>重・中・軽（週3回）</span><b class="${c.on ? 'prog-on' : ''}">${c.on ? 'トレ画面に表示中' : 'オフ'}</b></div>
     <div class="smo-sub">${ex ? esc(ex.name) : '種目未設定'}・重い日 ${fmt(c.top, 1)}kg ／ 中 ${fmt(weightOf(c.top, 'M'), 1)}kg ／ 軽 ${fmt(weightOf(c.top, 'L'), 1)}kg</div>
@@ -341,6 +450,9 @@ function accSummary(c, list) {
   for (const t of ['M', 'L']) if (a[t].on) { const x = findAccEx(list, a[t].exId); if (x) parts.push(TYPES[t].label.replace('くらいの', 'の') + ' ' + esc(x.name)); }
   const tx = findTxEx(list, a.TX.exId);
   if (tx && (a.TX.M || a.TX.H)) parts.push((a.TX.M ? '中の日' : '') + (a.TX.M && a.TX.H ? '・' : '') + (a.TX.H ? '重い日' : '') + ' ' + esc(tx.name));
+  const dl = a.DL.on && findDlEx(list, a.DL.exId), sq = a.SQ.on && findSqEx(list, a.SQ.exId);
+  if (dl) parts.push('中の日 ' + esc(dl.name));
+  if (sq) parts.push('重い日の次に脚の日（' + esc(sq.name) + '）');
   return `<div class="smo-sub">足すもの：${parts.length ? parts.join('・') : 'なし'}</div>`;
 }
 
@@ -374,11 +486,20 @@ async function openSetup() {
       <label class="check-line"><input type="checkbox" id="wave-tx-M"${t.M ? ' checked' : ''}>中の日：10回 × 3セット</label>
       <label class="check-line"><input type="checkbox" id="wave-tx-H"${t.H ? ' checked' : ''}>重い日にも軽めに 10回 × 2セット</label>`; })()}
       <p class="hint">三頭筋は前回の重さを引き継ぎ、3セットとも12回できたら次から +2.5kg。軽い日には出しません（次の日が重い日なので、三頭筋の疲れを残さないため）。</p>
+      ${(() => { const a = accConf(c), sx = findSqEx(list, a.SQ.exId), dx = findDlEx(list, a.DL.exId);
+        const opts = x => `<option value="-1"${x ? '' : ' selected'}>（選ばない）</option>${list.map(e => `<option value="${e.id}"${x && e.id === x.id ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}`;
+        return `
+      <div class="wave-acc-h" style="margin-top:10px">脚・背中（スクワット・デッドリフト）</div>
+      <label class="check-line"><input type="checkbox" id="wave-sq"${a.SQ.on ? ' checked' : ''}>重い日の次に「脚の日」（ベンチは休み）：</label>
+      <select id="wave-sq-ex">${opts(sx)}</select>
+      <label class="check-line"><input type="checkbox" id="wave-dead"${a.DL.on ? ' checked' : ''}>中の日のベンチのあとに：</label>
+      <select id="wave-dead-ex">${opts(dx)}</select>`; })()}
+      <p class="hint">並びは 重い日 → 脚の日 → 中の日（＋デッドリフト）→ 軽い日。重い日の前の日に脚・背中を重くしないためです。スクワット＝前回の重さ × 6〜8回 × 3セット（3セットとも8回で次から +5kg）。デッドリフト＝前回の重さ × 5〜7回 × 3セット（3セットとも7回で次から +5kg）。脚の日はベンチの順番に数えないので、飛ばしてベンチをしても並びはずれません。</p>
     </div>
     <div class="smo-preview" id="wave-prev"></div>
     <button class="btn btn-big" id="wave-save">保存する</button>
     <button class="btn-ghost" id="wave-restart">週の数え直し（今日を1週目にする）</button>
-    <p class="hint">重→中→軽の順に、記録した回の順番で進みます（休んでもずれません）。その日のセットを重さ以上・回数以上で記録し終えると自動で「済み」になります。重い日に5回×5セットが余力を残してそろったら、カードに「重さを上げる」ボタンが出ます。スモロフJr.と同時には使えません（こちらをオンにするとスモロフJr.はオフになります）。</p>`);
+    <p class="hint">重→（脚の日）→中→軽の順に、記録した回の順番で進みます（休んでもずれません）。その日のセットを重さ以上・回数以上で記録し終えると自動で「済み」になります。重い日に5回×5セットが余力を残してそろったら、カードに「重さを上げる」ボタンが出ます。スモロフJr.と同時には使えません（こちらをオンにするとスモロフJr.はオフになります）。</p>`);
 
   const topEl = body.querySelector('#wave-top'), exEl = body.querySelector('#wave-ex');
   // 記録からの推定（推定の最大 × 0.88 を重い日の目安に）
@@ -416,7 +537,9 @@ async function openSetup() {
     cc.acc = { H: { on: on('H') }, M: { on: on('M'), exId: +body.querySelector('#wave-acc-M-ex').value || null },
       L: { on: on('L'), exId: +body.querySelector('#wave-acc-L-ex').value || null },
       TX: { exId: +body.querySelector('#wave-tx-ex').value || null,
-        M: body.querySelector('#wave-tx-M').checked, H: body.querySelector('#wave-tx-H').checked } };
+        M: body.querySelector('#wave-tx-M').checked, H: body.querySelector('#wave-tx-H').checked },
+      SQ: { on: body.querySelector('#wave-sq').checked, exId: +body.querySelector('#wave-sq-ex').value || null },
+      DL: { on: body.querySelector('#wave-dead').checked, exId: +body.querySelector('#wave-dead-ex').value || null } };
     return cc;
   };
   // 保存（スモロフJr.と同時には使わない＝ベンチのメニューが2つ出るのを防ぐ）
