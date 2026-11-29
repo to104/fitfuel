@@ -1105,4 +1105,6 @@ details.smo-list[open] summary::before { content: "▾ "; }
   font-size: 14px; font-weight: 700;
 }
 .fz-btn:disabled { opacity: .35; }
+/* トレ画面の「🎵 ミュージック」（リンクだがボタンと同じ見た目・右の「あ−」とは少し離す） */
+.music-btn { display: inline-flex; align-items: center; text-decoration: none; margin-right: 6px; }
 .fz-val { font-size: 13px; color: var(--sub); min-width: 40px; text-align: center; font-variant-numeric: tabular-nums; }
