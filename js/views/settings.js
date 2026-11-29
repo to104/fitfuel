@@ -63,7 +63,7 @@ export async function render(root) {
       <span class="fz-big" aria-hidden="true">あ</span>
       <button class="bright-val" id="font-reset" aria-label="標準の大きさに戻す">${fontScale()}%</button>
     </div>
-    <div class="hint">指を離すと全部の画面が大きくなります（下のタブは除く）。%をタップで標準に戻ります。各画面の右上の「あ− あ＋」でも変えられます（10%ずつ）。スマホとPCで別々に覚えます。</div>
+    <div class="hint">指を離すと全部の画面が大きくなります（下のタブは除く）。%をタップで標準に戻ります。各画面の右上の「あ− あ＋」や、2本指で広げる・つまむ（ピンチ）でも変えられます（10%ずつ）。スマホとPCで別々に覚えます。</div>
 
     <div class="sec-title">プロフィールと目標</div>
     <div class="card">

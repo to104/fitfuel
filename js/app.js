@@ -4,7 +4,7 @@
 // ※更新時は APP_VER と sw.js の CACHE 名を両方上げること
 // ============================================================
 import * as db from './db.js';
-import { todayStr, addDays } from './ui.js';
+import { todayStr, addDays, toast } from './ui.js';
 import { initTimer } from './timer.js';
 import * as home from './views/home.js';
 import * as meals from './views/meals.js';
@@ -16,7 +16,7 @@ import * as coachView from './views/coach.js';
 import * as chatView from './views/chat.js';
 import { initSync } from './sync.js';
 
-export const APP_VER = '1.47.0';
+export const APP_VER = '1.48.0';
 
 // 文字の大きさ（100〜140%）。画面（.view）と下から出るシート（.sheet）をまとめて同じ倍率で拡大する（CSSの --fz）。
 // 端末ごとの設定＝localStorage に置く（スマホとPCで別々の大きさ・同期しない）。タブバーは拡大しない（5つが収まらなくなる）
@@ -98,6 +98,40 @@ function checkDayRollover() {
   state.date = t;
   if (DATE_TABS.includes(state.tab)) refresh();
 }
+// ---- 2本指のピンチで文字の大きさを変える（「あ− あ＋」と同じ値） ----
+// 動かしている間は変えず、指を離したときに決める（動かしながら変えると押さえた場所を見失うため）。
+// 指の幅が1.15倍以上で+10%（さらに0.3倍ごとに+10%）、0.87倍以下で−10%（さらに0.2倍ごとに−10%）。
+// iPhone 自体の拡大（虫眼鏡のような拡大）は止める。1本指のスワイプ（日付の切り替え）は2本目が触れた時点で取り消される
+function initPinchFont() {
+  let d0 = 0, ratio = 1;
+  const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  document.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 2) { d0 = dist(e.touches); ratio = 1; }
+    else if (e.touches.length > 2) d0 = 0;   // 3本指は扱わない
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (e.touches.length !== 2 || !d0) return;
+    e.preventDefault();                        // 2本指の間はスクロール・本体の拡大をさせない
+    ratio = dist(e.touches) / d0;
+  }, { passive: false });
+  const finish = () => {
+    if (!d0) return;
+    d0 = 0;
+    const steps = ratio >= 1.15 ? Math.min(4, 1 + Math.floor((ratio - 1.15) / 0.3))
+      : ratio <= 0.87 ? -Math.min(4, 1 + Math.floor((0.87 - ratio) / 0.2)) : 0;
+    if (!steps) return;
+    const cur = fontScale();
+    const next = Math.min(140, Math.max(100, steps > 0 ? Math.floor(cur / 10) * 10 + 10 * steps : Math.ceil(cur / 10) * 10 + 10 * steps));
+    if (next === cur) { toast(steps > 0 ? 'これ以上は大きくできません（140%）' : 'いちばん小さい大きさです（100%）', 1600); return; }
+    setFontScale(next);
+    toast(`文字 ${next}%`, 1400);
+  };
+  document.addEventListener('touchend', (e) => { if (e.touches.length < 2) finish(); }, { passive: true });
+  document.addEventListener('touchcancel', () => { d0 = 0; }, { passive: true });
+  // iPhone（Safari）の2本指の拡大を止める（user-scalable=no だけでは止まらないことがある）
+  for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, (e) => e.preventDefault());
+}
+
 function initSwipeNav() {
   const view = document.getElementById('view');
   let sx = 0, sy = 0, active = false;
@@ -190,6 +224,8 @@ async function init() {
 
   // 左右スワイプで日付移動
   initSwipeNav();
+  // 2本指のピンチで文字の大きさ
+  initPinchFont();
 
   // 日付またぎの監視: アプリに戻ってきたとき＋開きっぱなしでも1分ごとに確認
   document.addEventListener('visibilitychange', () => {
