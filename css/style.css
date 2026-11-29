@@ -1098,7 +1098,12 @@ details.smo-list[open] summary::before { content: "▾ "; }
 .sheet { max-height: calc(88vh / var(--fz, 1)); }
 .chat-bar { bottom: calc((67px + env(safe-area-inset-bottom)) / var(--fz, 1)); }
 /* 各画面の一番上の右端「あ− 120% あ＋」（app.js の mountFontCtl） */
-.fz-ctl { display: flex; justify-content: flex-end; align-items: center; gap: 6px; margin-bottom: 6px; }
+/* スクロールしても画面の上に残す（sticky＝上の端に来たら貼り付く）。下の中身が透けないよう背景色の帯を左右いっぱいに敷く */
+.fz-ctl {
+  display: flex; justify-content: flex-end; align-items: center; gap: 6px;
+  position: sticky; top: env(safe-area-inset-top); z-index: 30;
+  margin: 0 -16px 6px; padding: 4px 16px; background: var(--bg);
+}
 .fz-btn {
   height: 38px; padding: 0 12px; border-radius: 10px; flex: none;
   background: var(--card2); border: 1px solid var(--line); color: var(--text);
