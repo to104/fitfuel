@@ -23,7 +23,11 @@ export const TYPES = {
   L: { label: '軽い日', r: 8, min: 8, s: 3, p: 0.8, how: 'RPE6・フォームの練習' },
 };
 const ORDER = ['H', 'M', 'L'];
-const DEF = { on: false, exId: null, top: 72.5, inc: 2.5, deload: 5, start: null, log: {}, pick: null };
+const DEF = { on: false, exId: null, top: 72.5, inc: 2.5, deload: 5, start: null, log: {}, pick: null, acc: null };
+// この後に足すもの（重い日＝同じ種目のバックオフ／中・軽の日＝ダンベル種目）。exId が null ならインクラインを名前で探す
+const ACC_DEF = { H: { on: true }, M: { on: true, exId: null }, L: { on: false, exId: null } };
+const BO_P = 0.85, BO_R = 10, BO_MIN = 8, BO_S = 2;        // バックオフ＝重い日の約85% × 8〜10回 × 2セット
+const DB_STEP = 2, ACC_R = 10, ACC_TOP = 12, ACC_S = 3;     // ダンベル＝前回の重さ × 10回 × 3セット・12回×3そろったら +2kg
 const r25 = x => Math.round(x / 2.5) * 2.5;      // 2.5kg刻みに丸める（プレートの組み合わせに合わせる）
 let histOpen = false;                             // 「最近」の一覧を開いているか（アプリを開いている間だけ覚える）
 
@@ -101,6 +105,31 @@ async function syncPast(c, exId, today) {
   return changed;
 }
 
+// 足すものの設定（古い保存データでも初期値で埋める）
+function accConf(c) {
+  const a = c.acc || {};
+  return { H: { ...ACC_DEF.H, ...a.H }, M: { ...ACC_DEF.M, ...a.M }, L: { ...ACC_DEF.L, ...a.L } };
+}
+// 足す種目の決定：未設定ならインクライン（ダンベル）のプレスを名前で探す
+function findAccEx(list, exId) {
+  return list.find(x => x.id === exId)
+    || list.find(x => x.name === 'インクラインプレス')
+    || list.find(x => x.name === 'インクラインダンベルプレス')
+    || list.find(x => x.name.includes('インクライン') && x.name.includes('プレス') && !/プレート|ベンチ|マシン/.test(x.name))
+    || null;
+}
+// ダンベル種目の重さ：前回（今日より前でいちばん新しい日）の最大の重さ。その重さで12回以上が3セットあれば +2kg
+async function accWeight(exId, today) {
+  const ws = (await db.byIndex('workouts', 'exerciseId', exId)).filter(w => w.date < today);
+  if (!ws.length) return { w: null };
+  const last = ws.map(w => w.date).sort().pop();
+  const sets = ws.filter(w => w.date === last).flatMap(w => w.sets).filter(x => x.weight > 0);
+  if (!sets.length) return { w: null };
+  const mx = Math.max(...sets.map(x => x.weight));
+  const up = sets.filter(x => x.weight >= mx - 0.01 && (x.reps || 0) >= ACC_TOP).length >= ACC_S;
+  return { w: up ? mx + DB_STEP : mx, up, prev: mx };
+}
+
 // 種目の決定：未設定ならベンチプレスを名前で探す
 async function resolveEx(c) {
   const list = await db.all('exercises');
@@ -153,6 +182,33 @@ export async function mountCard(el, date, rows, onRecord) {
   const fin = n >= it.s, shown = Math.min(n, it.s);
   const wi = weekInfo(c, date);
 
+  // この後に足すもの（「やれたら」の扱い＝本体の済み・回の順番には影響させない）
+  const acc = accConf(c)[it.t], accRows = [];
+  const setsOf = id => rows.filter(w => w.exerciseId === id).flatMap(w => w.sets);
+  if (acc.on && it.t === 'H') {
+    // バックオフ：本体の重さ未満・バックオフの重さ以上・8回以上のセットを数える（本体のセットは数えない）
+    const bw = r25(it.w * BO_P), bs = it.deload ? 1 : BO_S;
+    const bn = setsOf(ex.id).filter(x => (x.weight || 0) >= bw - 0.01 && (x.weight || 0) < it.w - 0.01 && (x.reps || 0) >= BO_MIN).length;
+    accRows.push({ ex, name: 'バックオフ（' + ex.name + '）', w: bw, r: BO_R, s: bs, n: bn,
+      txt: fmt(bw, 1) + 'kg × ' + BO_MIN + '〜' + BO_R + '回 × ' + bs + 'セット', note: '重い日の約85%' });
+  } else if (acc.on) {
+    const ax = findAccEx(await db.all('exercises'), acc.exId);
+    if (ax) {
+      const aw = await accWeight(ax.id, date), as = it.deload ? Math.ceil(ACC_S / 2) : ACC_S;
+      const an = setsOf(ax.id).filter(x => (aw.w == null || (x.weight || 0) >= aw.w - 0.01) && (x.reps || 0) >= ACC_R).length;
+      accRows.push({ ex: ax, name: ax.name, w: aw.w, r: ACC_R, s: as, n: an,
+        txt: (aw.w == null ? '重さは自分で' : fmt(aw.w, 1) + 'kg') + ' × ' + ACC_R + '回 × ' + as + 'セット',
+        note: aw.up ? '前回 ' + fmt(aw.prev, 1) + 'kg で' + ACC_TOP + '回×' + ACC_S + 'そろった → +' + DB_STEP + 'kg'
+          : ACC_S + 'セットとも' + ACC_TOP + '回できたら +' + DB_STEP + 'kg' });
+    }
+  }
+  const accHtml = accRows.length ? `<div class="wave-acc"><div class="wave-acc-h">この後に足す</div>${accRows.map((a, k) => {
+    const ok = a.n >= a.s;
+    return `<div class="wave-acc-row"><div class="wave-acc-txt"><b>${esc(a.name)}</b><span>${a.txt}</span>
+      <small>${ok ? '<span class="smo-fin">✓ 済み</span>' : `${Math.min(a.n, a.s)} / ${a.s} セット`}・${esc(a.note)}</small></div>
+      ${ok ? '' : `<button class="btn-ghost wave-acc-rec" data-acc="${k}">記録</button>`}</div>`;
+  }).join('')}</div>` : '';
+
   // 重い日を終えたときの「上げる」案内
   let raise = '';
   if (fin && it.t === 'H') {
@@ -190,7 +246,7 @@ export async function mountCard(el, date, rows, onRecord) {
     <div class="smo-bars">${Array.from({ length: it.s }, (_, k) => `<span class="${k < shown ? 'on' : ''}"></span>`).join('')}</div>
     <div class="smo-sub">${fin ? '<span class="smo-fin">✓ 今日の分は完了</span>' : `${shown} / ${it.s} セット済み`}・${weekTxt}</div>
     ${fin ? '' : '<button class="btn btn-big" id="wave-rec">記録する</button>'}
-    ${raise}${nextLine}${switcher}${hist}
+    ${raise}${accHtml}${nextLine}${switcher}${hist}
   </div>`;
 
   const det = el.querySelector('details');
@@ -203,6 +259,13 @@ export async function mountCard(el, date, rows, onRecord) {
     if (existing) onRecord(ex, { ...existing, sets: [...existing.sets, set] }, null);
     else onRecord(ex, null, [set]);
   };
+  el.querySelectorAll('[data-acc]').forEach(b => b.onclick = () => {
+    const a = accRows[+b.dataset.acc];
+    const set = { weight: a.w ?? '', reps: a.r, rpe: '' };
+    const existing = rows.filter(w => w.exerciseId === a.ex.id).sort((x, y) => (y.ts || 0) - (x.ts || 0))[0];
+    if (existing) onRecord(a.ex, { ...existing, sets: [...existing.sets, set] }, null);
+    else onRecord(a.ex, null, [set]);
+  });
   const seg = el.querySelector('[data-seg="wave-t"]');
   if (seg) seg.addEventListener('click', e => {
     const b = e.target.closest('.seg-btn');
@@ -231,16 +294,25 @@ export async function mountCard(el, date, rows, onRecord) {
 // ============================================================
 export async function mountSettings(el) {
   const c = await getConf();
-  const { ex } = await resolveEx(c);
+  const { ex, list } = await resolveEx(c);
   const today = todayStr();
   const it = c.on ? sessionFor(c, today) : null;
   el.innerHTML = `<div class="card prog-card">
     <div class="card-head"><span>重・中・軽（週3回）</span><b class="${c.on ? 'prog-on' : ''}">${c.on ? 'トレ画面に表示中' : 'オフ'}</b></div>
     <div class="smo-sub">${ex ? esc(ex.name) : '種目未設定'}・重い日 ${fmt(c.top, 1)}kg ／ 中 ${fmt(weightOf(c.top, 'M'), 1)}kg ／ 軽 ${fmt(weightOf(c.top, 'L'), 1)}kg</div>
+    ${accSummary(c, list)}
     ${it ? `<div class="smo-sub">今日：${it.label}${it.deload ? '（軽い週）' : ''}</div>` : ''}
     <button class="btn-ghost" id="wave-open">設定する</button>
   </div>`;
   el.querySelector('#wave-open').onclick = openSetup;
+}
+
+// 設定の欄に出す「足すもの」の1行
+function accSummary(c, list) {
+  const a = accConf(c), parts = [];
+  if (a.H.on) parts.push('重い日 バックオフ');
+  for (const t of ['M', 'L']) if (a[t].on) { const x = findAccEx(list, a[t].exId); if (x) parts.push(TYPES[t].label.replace('くらいの', 'の') + ' ' + esc(x.name)); }
+  return `<div class="smo-sub">足すもの：${parts.length ? parts.join('・') : 'なし'}</div>`;
 }
 
 async function openSetup() {
@@ -261,6 +333,13 @@ async function openSetup() {
     <div class="hint" id="wave-est"></div>
     <label style="margin-top:12px">重さを上げる幅${segmented('wave-inc', [{ v: '2.5', label: '2.5kg' }, { v: '5', label: '5kg' }], String(c.inc))}</label>
     <label style="margin-top:12px">軽い週（セット半分）を入れる間隔${segmented('wave-dl', [4, 5, 6].map(n => ({ v: String(n), label: `${n}週ごと` })), String(c.deload))}</label>
+    <div class="wave-acc-set"><div class="wave-acc-h">この後に足すもの（「やれたら」の扱い）</div>
+      <label class="check-line"><input type="checkbox" id="wave-acc-H"${accConf(c).H.on ? ' checked' : ''}>重い日：バックオフ（約85% × 8〜10回 × 2セット）</label>
+      ${['M', 'L'].map(t => { const a = accConf(c)[t], x = findAccEx(list, a.exId); return `
+      <label class="check-line"><input type="checkbox" id="wave-acc-${t}"${a.on ? ' checked' : ''}>${TYPES[t].label.replace('くらいの', 'の')}：</label>
+      <select id="wave-acc-${t}-ex"><option value=""${x ? '' : ' selected'}>（選ばない）</option>${list.map(e => `<option value="${e.id}"${x && e.id === x.id ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}</select>`; }).join('')}
+      <p class="hint">ダンベル種目は前回の重さを引き継ぎ、3セットとも12回できたら次から +2kg（片手）。</p>
+    </div>
     <div class="smo-preview" id="wave-prev"></div>
     <button class="btn btn-big" id="wave-save">保存する</button>
     <button class="btn-ghost" id="wave-restart">週の数え直し（今日を1週目にする）</button>
@@ -298,6 +377,9 @@ async function openSetup() {
     cc.inc = +(segValue(body, 'wave-inc') || 2.5);
     cc.deload = +(segValue(body, 'wave-dl') || 5);
     if (!cc.start) cc.start = todayStr();
+    const on = id => body.querySelector('#wave-acc-' + id).checked;
+    cc.acc = { H: { on: on('H') }, M: { on: on('M'), exId: +body.querySelector('#wave-acc-M-ex').value || null },
+      L: { on: on('L'), exId: +body.querySelector('#wave-acc-L-ex').value || null } };
     return cc;
   };
   // 保存（スモロフJr.と同時には使わない＝ベンチのメニューが2つ出るのを防ぐ）

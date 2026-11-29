@@ -1062,3 +1062,15 @@ details.smo-list[open] summary::before { content: "▾ "; }
 .prog-card .card-head b.prog-on { color: var(--accent); }
 .prog-card + .prog-card { margin-top: 10px; }
 .prog-card .btn-ghost { margin-top: 8px; }
+
+/* ---------- 重・中・軽：この後に足すもの ---------- */
+.wave-acc { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+.wave-acc-h { font-size: 13px; color: var(--sub); font-weight: 700; margin-bottom: 6px; }
+.wave-acc-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
+.wave-acc-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.wave-acc-txt b { font-size: 15px; }
+.wave-acc-txt span { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.wave-acc-txt small { font-size: 12.5px; color: var(--sub); }
+.wave-acc-rec { width: auto; flex: none; padding: 8px 16px; margin: 0; }
+.wave-acc-set { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+.wave-acc-set select { margin: 4px 0 8px; }
