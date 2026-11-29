@@ -16,7 +16,7 @@ import * as coachView from './views/coach.js';
 import * as chatView from './views/chat.js';
 import { initSync } from './sync.js';
 
-export const APP_VER = '1.50.0';
+export const APP_VER = '1.51.0';
 
 // 文字の大きさ（100〜140%）。画面（.view）と下から出るシート（.sheet）をまとめて同じ倍率で拡大する（CSSの --fz）。
 // 端末ごとの設定＝localStorage に置く（スマホとPCで別々の大きさ・同期しない）。タブバーは拡大しない（5つが収まらなくなる）
@@ -37,16 +37,15 @@ export function setFontScale(pct) {
   if (sl) sl.value = v;
   document.querySelectorAll('[data-fz]').forEach(b => { b.disabled = +b.dataset.fz < 0 ? v <= 100 : v >= 140; });
 }
-// 各画面の一番上の右端に「あ− 120% あ＋」（10%刻み・設定のスライドバーで5%刻みにした値も10%の区切りへ寄せる）
+// 各画面の一番上の右端に「あ− 120% あ＋ 🎵ミュージック」（🎵は music:// ＝iPhoneのミュージックを開くだけ。曲の操作まではできない）
+//（10%刻み・設定のスライドバーで5%刻みにした値も10%の区切りへ寄せる）
 function mountFontCtl(root) {
   const v = fontScale();
-  // トレ画面だけ左に「🎵」＝ミュージックアプリを開く（music:// はiPhoneのミュージック。曲の操作まではできない）
-  const music = state.tab === 'train'
-    ? '<a class="fz-btn music-btn" href="music://" aria-label="ミュージックを開く">🎵 ミュージック</a>' : '';
-  root.insertAdjacentHTML('afterbegin', `<div class="fz-ctl">${music}
+  root.insertAdjacentHTML('afterbegin', `<div class="fz-ctl">
     <button class="fz-btn" data-fz="-10" aria-label="文字を小さく"${v <= 100 ? ' disabled' : ''}>あ−</button>
     <span class="fz-val">${v}%</span>
-    <button class="fz-btn" data-fz="10" aria-label="文字を大きく"${v >= 140 ? ' disabled' : ''}>あ＋</button></div>`);
+    <button class="fz-btn" data-fz="10" aria-label="文字を大きく"${v >= 140 ? ' disabled' : ''}>あ＋</button>
+    <a class="fz-btn music-btn" href="music://" aria-label="ミュージックを開く">🎵 ミュージック</a></div>`);
   root.querySelectorAll('.fz-ctl [data-fz]').forEach(b => b.onclick = () => {
     const cur = fontScale();
     setFontScale(+b.dataset.fz > 0 ? Math.floor(cur / 10) * 10 + 10 : Math.ceil(cur / 10) * 10 - 10);
