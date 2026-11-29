@@ -48,7 +48,7 @@ export function ring({ pct, color, size = 120, stroke = 10, center = '', sub = '
   const dash = cir * p;
   return `
   <div class="ring-wrap" style="width:${size}px">
-    <svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="${esc(label)} ${Math.round(p * 100)}%">
+    <svg viewBox="0 0 ${size} ${size}" role="img" aria-label="${esc(label)} ${Math.round(p * 100)}%">
       <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="var(--ring-track)" stroke-width="${stroke}"/>
       <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${color}" stroke-width="${stroke}"
         stroke-linecap="round" stroke-dasharray="${dash} ${cir}" transform="rotate(-90 ${size / 2} ${size / 2})"

@@ -16,7 +16,17 @@ import * as coachView from './views/coach.js';
 import * as chatView from './views/chat.js';
 import { initSync } from './sync.js';
 
-export const APP_VER = '1.45.1';
+export const APP_VER = '1.46.0';
+
+// 文字の大きさ（100〜140%）。画面（.view）と下から出るシート（.sheet）をまとめて同じ倍率で拡大する（CSSの --fz）。
+// 端末ごとの設定＝localStorage に置く（スマホとPCで別々の大きさ・同期しない）。タブバーは拡大しない（5つが収まらなくなる）
+export const FS_KEY = 'ff_fontScale';
+export const fontScale = () => Math.min(140, Math.max(100, +localStorage.getItem(FS_KEY) || 100));
+export function applyFontScale(pct) {
+  if (pct === 100) document.documentElement.style.removeProperty('--fz');
+  else document.documentElement.style.setProperty('--fz', String(pct / 100));
+}
+applyFontScale(fontScale());
 
 // アプリ全体で共有する状態（いま開いているタブ・日付など）
 export const state = {

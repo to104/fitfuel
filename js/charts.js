@@ -168,9 +168,9 @@ export function stackedBarChart(container, bars, opts = {}) {
     if (!seg) return;
     tip.hidden = false;
     tip.innerHTML = opts.tip ? opts.tip(seg, bar) : `${esc(bar.label)} <b>${fmt(seg.v, 1)}</b>`;
-    const rect = svg.getBoundingClientRect();
-    const px = (M.l + band * (+r.dataset.b) + band / 2) / W * rect.width;
-    tip.style.left = `${Math.max(4, Math.min(rect.width - tip.offsetWidth - 4, px - tip.offsetWidth / 2))}px`;
+    const sw = svg.clientWidth || svg.getBoundingClientRect().width;   // 文字の大きさで拡大していても、中の座標で測る
+    const px = (M.l + band * (+r.dataset.b) + band / 2) / W * sw;
+    tip.style.left = `${Math.max(4, Math.min(sw - tip.offsetWidth - 4, px - tip.offsetWidth / 2))}px`;
   };
   svg.addEventListener('pointerdown', show);
   svg.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') show(e); });
@@ -248,8 +248,9 @@ function attachHover(container, pts, html) {
     if (!best) return;
     tip.hidden = false;
     tip.innerHTML = html(best);
-    const px = best.x / W * rect.width;
-    tip.style.left = `${Math.max(4, Math.min(rect.width - tip.offsetWidth - 4, px - tip.offsetWidth / 2))}px`;
+    const sw = svg.clientWidth || rect.width;   // 吹き出しは中の座標で置く（文字の大きさで拡大していてもずれない）
+    const px = best.x / W * sw;
+    tip.style.left = `${Math.max(4, Math.min(sw - tip.offsetWidth - 4, px - tip.offsetWidth / 2))}px`;
   };
   svg.addEventListener('pointermove', move);
   svg.addEventListener('pointerdown', move);

@@ -10,7 +10,7 @@ import * as wave from '../wave.js';
 import * as ai from '../ai.js';
 import { ACTIVITY, GOALS, recommend, suggestActivity, MICROS } from '../calc.js';
 import { esc, fmt, openSheet, closeSheet, toast, segmented, segValue, todayStr, addDays } from '../ui.js';
-import { refresh, APP_VER } from '../app.js';
+import { refresh, APP_VER, FS_KEY, fontScale, applyFontScale } from '../app.js';
 import * as sync from '../sync.js';
 
 // 種目の部位一覧（トレ画面の種目追加と共通の並び）
@@ -55,6 +55,15 @@ export async function render(root) {
     <div class="sec-title">ベンチのプログラム</div>
     <div id="wave-set-mount"></div>
     <div id="smo-set-mount"></div>
+
+    <div class="sec-title">文字の大きさ（この端末だけ）</div>
+    <div class="card bright-card">
+      <span class="fz-small" aria-hidden="true">あ</span>
+      <input type="range" id="font-scale" min="100" max="140" step="5" value="${fontScale()}" aria-label="文字の大きさ">
+      <span class="fz-big" aria-hidden="true">あ</span>
+      <button class="bright-val" id="font-reset" aria-label="標準の大きさに戻す">${fontScale()}%</button>
+    </div>
+    <div class="hint">指を離すと全部の画面が大きくなります（下のタブは除く）。%をタップで標準に戻ります。スマホとPCで別々に覚えます。</div>
 
     <div class="sec-title">プロフィールと目標</div>
     <div class="card">
@@ -270,6 +279,12 @@ export async function render(root) {
   };
   root.querySelector('#note-add').onclick = () => openNoteSheet(null);
   wave.mountSettings(root.querySelector('#wave-set-mount'));    // 重・中・軽の欄（一番上）
+  // 文字の大きさ：動かしている間は％だけ、指を離したら反映して保存（動かしながら拡大すると、つまみが指から逃げるため）
+  const fz = root.querySelector('#font-scale'), fzVal = root.querySelector('#font-reset');
+  const setFz = v => { localStorage.setItem(FS_KEY, String(v)); applyFontScale(v); fzVal.textContent = `${v}%`; };
+  fz.oninput = () => { fzVal.textContent = `${fz.value}%`; };
+  fz.onchange = () => setFz(+fz.value);
+  fzVal.onclick = () => { fz.value = 100; setFz(100); };
   smolov.mountSettings(root.querySelector('#smo-set-mount'));   // スモロフJr.の欄
   root.querySelectorAll('[data-edit-note]').forEach(b => b.onclick = () =>
     openNoteSheet(aiNotes.find(n => n.id === b.dataset.editNote)));

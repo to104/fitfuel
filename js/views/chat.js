@@ -41,7 +41,7 @@ export async function render(root) {
       ${url ? `
       <div class="chat-msgs" id="ch-msgs"></div>
       <div class="chat-bar">
-        <textarea id="ch-in" rows="1" placeholder="トレーニングや食事のことを相談" enterkeyhint="send"></textarea>
+        <textarea id="ch-in" rows="1" placeholder="ここに相談を入力" enterkeyhint="send"></textarea>
         <button class="chat-send" id="ch-send" aria-label="送信">↑</button>
       </div>` : `
       <div class="card empty-card">AIチャットを使うには、設定 →「AI連携（Claude）」でWorker URLを登録してください。</div>`}
