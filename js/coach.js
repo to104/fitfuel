@@ -230,6 +230,12 @@ export async function generateMenu({ dayKey, time, date = todayStr() }) {
     db.all('workouts'), db.all('exercises'), getSplit(), db.getSetting('coachCarry', []),
   ]);
   const partOf = partMap(exercises);
+  // ベンチのプログラム（重・中・軽／スモロフJr.）がオンなら、その種目はプログラム側に任せてメニューから外す
+  const progEx = new Set();
+  for (const k of ['benchWave', 'smolov']) {
+    const p = await db.getSetting(k, {});
+    if (p && p.on && p.exId != null) progEx.add(p.exId);
+  }
   const day = DAY_TYPES.find(t => t.key === dayKey) || DAY_TYPES[0];
   const extras = (split.extras[day.key] || []).filter(p => !day.mains.includes(p));
 
@@ -250,7 +256,7 @@ export async function generateMenu({ dayKey, time, date = todayStr() }) {
   }
 
   const poolFor = (part) => exercises
-    .filter(x => (x.part || 'その他') === part)
+    .filter(x => (x.part || 'その他') === part && !progEx.has(x.id))
     .sort((a, b) =>
       (carry.includes(b.name) - carry.includes(a.name)) ||
       ((usage.get(b.id) || 0) - (usage.get(a.id) || 0)) ||

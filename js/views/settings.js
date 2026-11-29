@@ -6,6 +6,7 @@ import * as db from '../db.js';
 import * as timer from '../timer.js';
 import * as coach from '../coach.js';
 import * as smolov from '../smolov.js';
+import * as wave from '../wave.js';
 import * as ai from '../ai.js';
 import { ACTIVITY, GOALS, recommend, suggestActivity, MICROS } from '../calc.js';
 import { esc, fmt, openSheet, closeSheet, toast, segmented, segValue, todayStr, addDays } from '../ui.js';
@@ -50,6 +51,10 @@ export async function render(root) {
 
   root.innerHTML = `
     <header class="page-head"><h1 class="home-title">設定</h1></header>
+
+    <div class="sec-title">ベンチのプログラム</div>
+    <div id="wave-set-mount"></div>
+    <div id="smo-set-mount"></div>
 
     <div class="sec-title">プロフィールと目標</div>
     <div class="card">
@@ -120,9 +125,6 @@ export async function render(root) {
       </label>
       <p class="hint">追い込み部位＝その日のメインに加えて軽く追加する部位。メニュー生成時に補助種目として1種目ずつ入ります。同じ部位が続く場合はAIが自動でボリュームを軽くします。</p>
     </div>
-
-    <div class="sec-title">スモロフJr.（ベンチ3週間プログラム）</div>
-    <div id="smo-set-mount"></div>
 
     <div class="sec-title">休憩タイマー</div>
     <div class="card">
@@ -267,6 +269,7 @@ export async function render(root) {
     };
   };
   root.querySelector('#note-add').onclick = () => openNoteSheet(null);
+  wave.mountSettings(root.querySelector('#wave-set-mount'));    // 重・中・軽の欄（一番上）
   smolov.mountSettings(root.querySelector('#smo-set-mount'));   // スモロフJr.の欄
   root.querySelectorAll('[data-edit-note]').forEach(b => b.onclick = () =>
     openNoteSheet(aiNotes.find(n => n.id === b.dataset.editNote)));

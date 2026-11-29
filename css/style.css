@@ -1045,3 +1045,20 @@ details.smo-list[open] summary::before { content: "▾ "; }
 .smo-cell:active { transform: scale(.96); }
 .smo-preview { display: flex; flex-direction: column; gap: 3px; margin-top: 10px; font-size: 13.5px; color: var(--sub); font-variant-numeric: tabular-nums; }
 #smo-est .chip { margin-left: 8px; }
+
+/* ---------- 重・中・軽（週3回）のカード・設定の欄 ---------- */
+.wave-how { margin: -2px 0 8px; }
+.wave-up { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: rgba(48,209,88,.1); border: 1px solid rgba(48,209,88,.35); font-size: 14.5px; }
+.wave-up.ok { color: var(--good); font-weight: 700; }
+.wave-up .btn-big { margin-top: 10px; }
+.wave-up .btn-ghost { margin-top: 6px; }
+.wave-switch { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 13.5px; color: var(--sub); }
+.wave-switch .seg { flex: 1; }
+.wave-hist { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.wave-hist div { display: grid; grid-template-columns: 52px 1fr auto; gap: 8px; }
+.wave-hist span:first-child { color: var(--sub); }
+.prog-card .card-head span { font-weight: 700; color: var(--text); }
+.prog-card .card-head b { font-size: 13px; color: var(--sub); font-weight: 600; }
+.prog-card .card-head b.prog-on { color: var(--accent); }
+.prog-card + .prog-card { margin-top: 10px; }
+.prog-card .btn-ghost { margin-top: 8px; }

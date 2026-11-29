@@ -147,11 +147,10 @@ export async function mountSettings(el) {
   const c = await getConf();
   const { ex } = await resolveEx(c);
   const doneN = Object.keys(c.done).length;
-  el.innerHTML = `<div class="card">
-    <div class="card-head"><span>${c.on ? 'トレ画面に表示中' : 'オフ'}</span><b>${c.on ? `${doneN} / 12 回済み` : ''}</b></div>
+  el.innerHTML = `<div class="card prog-card">
+    <div class="card-head"><span>スモロフJr.（3週間）</span><b class="${c.on ? 'prog-on' : ''}">${c.on ? `トレ画面に表示中・${doneN} / 12 回済み` : 'オフ'}</b></div>
     <div class="smo-sub">${ex ? esc(ex.name) : '種目未設定'}・最大 ${fmt(c.max, 1)}kg・週ごとに＋${fmt(c.inc, 1)}kg</div>
     <button class="btn-ghost" id="smo-open">設定する</button>
-    <p class="hint">ベンチプレスを3週間・週4回、決まったメニューで回すプログラム。オンにするとトレ画面に今日のメニューが出ます。</p>
   </div>`;
   el.querySelector('#smo-open').onclick = openSetup;
 }
@@ -212,7 +211,13 @@ async function openSetup() {
     cc.max = max;
     cc.inc = +(segValue(body, 'smo-inc') || 2.5);
     await saveConf(cc);
-    closeSheet(); toast('スモロフJr. の設定を保存しました'); refresh();
+    // 重・中・軽と同時には使わない（ベンチのメニューが2つ出るのを防ぐ）
+    let msg = 'スモロフJr. の設定を保存しました';
+    if (cc.on) {
+      const wv = await db.getSetting('benchWave', {});
+      if (wv && wv.on) { await db.setSetting('benchWave', { ...wv, on: false }); msg += '（重・中・軽はオフにしました）'; }
+    }
+    closeSheet(); toast(msg); refresh();
   };
   body.querySelector('#smo-reset').onclick = async () => {
     if (!confirm('「済み」の印を全部消して、1週目・1日目からやり直しますか？（記録そのものは消えません）')) return;

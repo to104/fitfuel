@@ -7,6 +7,7 @@ import * as db from '../db.js';
 import * as timer from '../timer.js';
 import * as coach from '../coach.js';
 import * as smolov from '../smolov.js';
+import * as wave from '../wave.js';
 import { e1rm, workoutKcal, workoutsKcal } from '../calc.js';
 import { esc, fmt, openSheet, closeSheet, toast, dateLabel, todayStr } from '../ui.js';
 import { state, refresh, setTab, changeDay } from '../app.js';
@@ -49,7 +50,7 @@ export async function render(root) {
       </span>
       <span class="chev">›</span>
     </button>` : ''}
-    ${date === todayStr() ? '<div id="smo-mount"></div><div id="timer-mount"></div>' : ''}
+    ${date === todayStr() ? '<div id="wave-mount"></div><div id="smo-mount"></div><div id="timer-mount"></div>' : ''}
 
     ${burn ? `
     <div class="card burn-card">
@@ -82,6 +83,9 @@ export async function render(root) {
 
   const tm = root.querySelector('#timer-mount');
   if (tm) timer.mountCard(tm);
+  // 重・中・軽（週3回）のカード（設定でオンのときだけ中身が出る）
+  const wv = root.querySelector('#wave-mount');
+  if (wv) wave.mountCard(wv, date, rows, (ex, existing, proposal) => openSetSheet(date, ex, existing, proposal));
   // スモロフJr.のカード（設定でオンのときだけ中身が出る）
   const sm = root.querySelector('#smo-mount');
   if (sm) smolov.mountCard(sm, date, rows, (ex, existing, proposal) => openSetSheet(date, ex, existing, proposal));
