@@ -25,7 +25,10 @@ export const TYPES = {
 const ORDER = ['H', 'M', 'L'];
 const DEF = { on: false, exId: null, top: 72.5, inc: 2.5, deload: 5, start: null, log: {}, pick: null, acc: null };
 // この後に足すもの（重い日＝同じ種目のバックオフ／中・軽の日＝ダンベル種目）。exId が null ならインクラインを名前で探す
-const ACC_DEF = { H: { on: true }, M: { on: true, exId: null }, L: { on: false, exId: null } };
+// TX＝三頭筋（トライセプスエクステンション）。中の日がメイン、重い日は軽めに2セット（初期はオフ）。
+// 軽い日は出さない（次の日が重い日＝三頭筋の疲れを残さない）。
+const ACC_DEF = { H: { on: true }, M: { on: true, exId: null }, L: { on: false, exId: null }, TX: { exId: null, M: true, H: false } };
+const TX_STEP = 2.5, TX_S = 3, TX_S_H = 2;                  // 三頭筋＝前回の重さ × 10回 × 3セット（重い日は2）・12回×3そろったら +2.5kg
 const BO_P = 0.85, BO_R = 10, BO_MIN = 8, BO_S = 2;        // バックオフ＝重い日の約85% × 8〜10回 × 2セット
 const DB_STEP = 2, ACC_R = 10, ACC_TOP = 12, ACC_S = 3;     // ダンベル＝前回の重さ × 10回 × 3セット・12回×3そろったら +2kg
 const r25 = x => Math.round(x / 2.5) * 2.5;      // 2.5kg刻みに丸める（プレートの組み合わせに合わせる）
@@ -108,10 +111,20 @@ async function syncPast(c, exId, today) {
 // 足すものの設定（古い保存データでも初期値で埋める）
 function accConf(c) {
   const a = c.acc || {};
-  return { H: { ...ACC_DEF.H, ...a.H }, M: { ...ACC_DEF.M, ...a.M }, L: { ...ACC_DEF.L, ...a.L } };
+  return { H: { ...ACC_DEF.H, ...a.H }, M: { ...ACC_DEF.M, ...a.M }, L: { ...ACC_DEF.L, ...a.L }, TX: { ...ACC_DEF.TX, ...a.TX } };
+}
+// 三頭筋の種目の決定：未設定ならトライセプスエクステンションを名前で探す（-1＝「選ばない」を選んだ）
+function findTxEx(list, exId) {
+  if (exId === -1) return null;
+  return list.find(x => x.id === exId)
+    || list.find(x => x.name === 'トライセプスエクステンション')
+    || list.find(x => /トライセプス|三頭/.test(x.name))
+    || list.find(x => /スカルクラッシャー|フレンチプレス|キックバック|プレスダウン/.test(x.name))
+    || null;
 }
 // 足す種目の決定：未設定ならインクライン（ダンベル）のプレスを名前で探す
 function findAccEx(list, exId) {
+  if (exId === -1) return null;   // 「選ばない」を選んだ
   return list.find(x => x.id === exId)
     || list.find(x => x.name === 'インクラインプレス')
     || list.find(x => x.name === 'インクラインダンベルプレス')
@@ -119,7 +132,7 @@ function findAccEx(list, exId) {
     || null;
 }
 // ダンベル種目の重さ：前回（今日より前でいちばん新しい日）の最大の重さ。その重さで12回以上が3セットあれば +2kg
-async function accWeight(exId, today) {
+async function accWeight(exId, today, step = DB_STEP) {
   const ws = (await db.byIndex('workouts', 'exerciseId', exId)).filter(w => w.date < today);
   if (!ws.length) return { w: null };
   const last = ws.map(w => w.date).sort().pop();
@@ -127,7 +140,7 @@ async function accWeight(exId, today) {
   if (!sets.length) return { w: null };
   const mx = Math.max(...sets.map(x => x.weight));
   const up = sets.filter(x => x.weight >= mx - 0.01 && (x.reps || 0) >= ACC_TOP).length >= ACC_S;
-  return { w: up ? mx + DB_STEP : mx, up, prev: mx };
+  return { w: up ? mx + step : mx, up, prev: mx };
 }
 
 // 種目の決定：未設定ならベンチプレスを名前で探す
@@ -200,6 +213,20 @@ export async function mountCard(el, date, rows, onRecord) {
         txt: (aw.w == null ? '重さは自分で' : fmt(aw.w, 1) + 'kg') + ' × ' + ACC_R + '回 × ' + as + 'セット',
         note: aw.up ? '前回 ' + fmt(aw.prev, 1) + 'kg で' + ACC_TOP + '回×' + ACC_S + 'そろった → +' + DB_STEP + 'kg'
           : ACC_S + 'セットとも' + ACC_TOP + '回できたら +' + DB_STEP + 'kg' });
+    }
+  }
+  // 三頭筋（中の日＝3セット／重い日＝設定でオンなら軽めに2セット／軽い日は出さない）
+  const tx = accConf(c).TX;
+  if (tx[it.t] && it.t !== 'L') {
+    const tex = findTxEx(await db.all('exercises'), tx.exId);
+    if (tex) {
+      const base = it.t === 'H' ? TX_S_H : TX_S, ts = it.deload ? Math.ceil(base / 2) : base;
+      const tw = await accWeight(tex.id, date, TX_STEP);
+      const tn = setsOf(tex.id).filter(x => (tw.w == null || (x.weight || 0) >= tw.w - 0.01) && (x.reps || 0) >= ACC_R).length;
+      accRows.push({ ex: tex, name: tex.name, w: tw.w, r: ACC_R, s: ts, n: tn,
+        txt: (tw.w == null ? '重さは自分で' : fmt(tw.w, 1) + 'kg') + ' × ' + ACC_R + '回 × ' + ts + 'セット',
+        note: (it.t === 'H' ? '重い日は2セットだけ・' : '') + (tw.up ? '前回 ' + fmt(tw.prev, 1) + 'kg で' + ACC_TOP + '回×' + TX_S + 'そろった → +' + TX_STEP + 'kg'
+          : TX_S + 'セットとも' + ACC_TOP + '回できたら +' + TX_STEP + 'kg') });
     }
   }
   const accHtml = accRows.length ? `<div class="wave-acc"><div class="wave-acc-h">この後に足す</div>${accRows.map((a, k) => {
@@ -312,6 +339,8 @@ function accSummary(c, list) {
   const a = accConf(c), parts = [];
   if (a.H.on) parts.push('重い日 バックオフ');
   for (const t of ['M', 'L']) if (a[t].on) { const x = findAccEx(list, a[t].exId); if (x) parts.push(TYPES[t].label.replace('くらいの', 'の') + ' ' + esc(x.name)); }
+  const tx = findTxEx(list, a.TX.exId);
+  if (tx && (a.TX.M || a.TX.H)) parts.push((a.TX.M ? '中の日' : '') + (a.TX.M && a.TX.H ? '・' : '') + (a.TX.H ? '重い日' : '') + ' ' + esc(tx.name));
   return `<div class="smo-sub">足すもの：${parts.length ? parts.join('・') : 'なし'}</div>`;
 }
 
@@ -337,8 +366,14 @@ async function openSetup() {
       <label class="check-line"><input type="checkbox" id="wave-acc-H"${accConf(c).H.on ? ' checked' : ''}>重い日：バックオフ（約85% × 8〜10回 × 2セット）</label>
       ${['M', 'L'].map(t => { const a = accConf(c)[t], x = findAccEx(list, a.exId); return `
       <label class="check-line"><input type="checkbox" id="wave-acc-${t}"${a.on ? ' checked' : ''}>${TYPES[t].label.replace('くらいの', 'の')}：</label>
-      <select id="wave-acc-${t}-ex"><option value=""${x ? '' : ' selected'}>（選ばない）</option>${list.map(e => `<option value="${e.id}"${x && e.id === x.id ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}</select>`; }).join('')}
+      <select id="wave-acc-${t}-ex"><option value="-1"${x ? '' : ' selected'}>（選ばない）</option>${list.map(e => `<option value="${e.id}"${x && e.id === x.id ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}</select>`; }).join('')}
       <p class="hint">ダンベル種目は前回の重さを引き継ぎ、3セットとも12回できたら次から +2kg（片手）。</p>
+      ${(() => { const t = accConf(c).TX, x = findTxEx(list, t.exId); return `
+      <div class="wave-acc-h" style="margin-top:10px">三頭筋</div>
+      <select id="wave-tx-ex"><option value="-1"${x ? '' : ' selected'}>（選ばない）</option>${list.map(e => `<option value="${e.id}"${x && e.id === x.id ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
+      <label class="check-line"><input type="checkbox" id="wave-tx-M"${t.M ? ' checked' : ''}>中の日：10回 × 3セット</label>
+      <label class="check-line"><input type="checkbox" id="wave-tx-H"${t.H ? ' checked' : ''}>重い日にも軽めに 10回 × 2セット</label>`; })()}
+      <p class="hint">三頭筋は前回の重さを引き継ぎ、3セットとも12回できたら次から +2.5kg。軽い日には出しません（次の日が重い日なので、三頭筋の疲れを残さないため）。</p>
     </div>
     <div class="smo-preview" id="wave-prev"></div>
     <button class="btn btn-big" id="wave-save">保存する</button>
@@ -379,7 +414,9 @@ async function openSetup() {
     if (!cc.start) cc.start = todayStr();
     const on = id => body.querySelector('#wave-acc-' + id).checked;
     cc.acc = { H: { on: on('H') }, M: { on: on('M'), exId: +body.querySelector('#wave-acc-M-ex').value || null },
-      L: { on: on('L'), exId: +body.querySelector('#wave-acc-L-ex').value || null } };
+      L: { on: on('L'), exId: +body.querySelector('#wave-acc-L-ex').value || null },
+      TX: { exId: +body.querySelector('#wave-tx-ex').value || null,
+        M: body.querySelector('#wave-tx-M').checked, H: body.querySelector('#wave-tx-H').checked } };
     return cc;
   };
   // 保存（スモロフJr.と同時には使わない＝ベンチのメニューが2つ出るのを防ぐ）
