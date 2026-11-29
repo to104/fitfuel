@@ -32,7 +32,16 @@ const DEF = { on: false, exId: null, top: 72.5, inc: 2.5, deload: 5, start: null
 // SQ＝脚の日（重い日の次に1回・ベンチは休み）／DL＝デッドリフト（中の日のベンチのあと）。どちらも初期オン。
 // 並びは 重→脚→中(＋デッド)→軽→重…＝重い日の前の日に脚・背中を重くしない。
 const ACC_DEF = { H: { on: true }, M: { on: true, exId: null }, L: { on: false, exId: null }, TX: { exId: null, M: true, H: false },
-  SQ: { on: true, exId: null }, DL: { on: true, exId: null } };
+  SQ: { on: true, exId: null }, DL: { on: true, exId: null }, R1: { on: true, exId: null }, R2: { on: true, exId: null } };
+// 中の日・デッドリフトのあとの背中（R1＝ワンハンドロー／R2＝ローロー）＝前回の重さ × 10回 × 3セット・12回×3そろったら重く
+// ローローはマシン（ケーブル）で目盛りが機械ごとに違うので、kg を足さず「1段重く」と出す
+const ROWS = [
+  { k: 'R1', label: 'ワンハンドロー', step: 2.5,   // プレート式のマシン＝2.5kg 刻み
+      find: (list, exId) => exId === -1 ? null : list.find(x => x.id === exId)
+      || list.find(x => x.name === 'ワンハンドロー') || list.find(x => /ワンハンド.*ロー|ワンアーム.*ロー|ダンベルロー/.test(x.name)) || null },
+  { k: 'R2', label: 'ローロー', step: 0, find: (list, exId) => exId === -1 ? null : list.find(x => x.id === exId)
+      || list.find(x => x.name === 'ローロー') || list.find(x => /ローロー|シーテッド.*ロー|ケーブル.*ロー/.test(x.name)) || null },
+];
 const LEG = { label: '脚の日', how: 'ベンチは休み・余力を1〜2回残す' };
 const SQ_R = 8, SQ_MIN = 6, SQ_S = 3, SQ_STEP = 5;          // スクワット＝前回の重さ × 6〜8回 × 3セット・8回×3そろったら +5kg
 const DL_R = 7, DL_MIN = 5, DL_S = 3, DL_STEP = 5;          // デッドリフト＝前回の重さ × 5〜7回 × 3セット・7回×3そろったら +5kg
@@ -156,7 +165,7 @@ async function syncPast(c, ex, sqEx, today) {
 function accConf(c) {
   const a = c.acc || {};
   return { H: { ...ACC_DEF.H, ...a.H }, M: { ...ACC_DEF.M, ...a.M }, L: { ...ACC_DEF.L, ...a.L }, TX: { ...ACC_DEF.TX, ...a.TX },
-    SQ: { ...ACC_DEF.SQ, ...a.SQ }, DL: { ...ACC_DEF.DL, ...a.DL } };
+    SQ: { ...ACC_DEF.SQ, ...a.SQ }, DL: { ...ACC_DEF.DL, ...a.DL }, R1: { ...ACC_DEF.R1, ...a.R1 }, R2: { ...ACC_DEF.R2, ...a.R2 } };
 }
 // スクワット（バーベル）を探す：ブルガリアン・シシー・ハックなどの別種目は拾わない
 function findSqEx(list, exId) {
@@ -186,7 +195,8 @@ export async function programExIds() {
   if (!c.on) return [];
   const { ex, list } = await resolveEx(c);
   const { sqEx, dlEx } = await bigLifts(c, list);
-  return [ex, sqEx, dlEx].filter(Boolean).map(x => x.id);
+  const a = accConf(c), rows = ROWS.map(R => a[R.k].on ? R.find(list, a[R.k].exId) : null);
+  return [ex, sqEx, dlEx, ...rows].filter(Boolean).map(x => x.id);
 }
 // 三頭筋の種目の決定：未設定ならトライセプスエクステンションを名前で探す（-1＝「選ばない」を選んだ）
 function findTxEx(list, exId) {
@@ -295,6 +305,19 @@ export async function mountCard(el, date, rows, onRecord) {
       txt: (dw.w == null ? '重さは自分で' : fmt(dw.w, 1) + 'kg') + ' × ' + DL_MIN + '〜' + DL_R + '回 × ' + ds + 'セット',
       note: dw.up ? '前回 ' + fmt(dw.prev, 1) + 'kg で' + DL_R + '回×' + DL_S + 'そろった → +' + DL_STEP + 'kg'
         : DL_S + 'セットとも' + DL_R + '回できたら +' + DL_STEP + 'kg' });
+  }
+  // 背中（中の日・デッドリフトのあと）：ワンハンドロー → ローロー
+  if (it.t === 'M') for (const R of ROWS) {
+    const rc = accConf(c)[R.k];
+    const rx = rc.on ? R.find(exList, rc.exId) : null;
+    if (!rx) continue;
+    const rw = await accWeight(rx.id, date, R.step), rs = it.deload ? Math.ceil(ACC_S / 2) : ACC_S;
+    const up = R.step ? '+' + R.step + 'kg' : '1段重く';
+    const rn = setsOf(rx.id).filter(x => (rw.w == null ? (x.weight || 0) > 0 : (x.weight || 0) >= rw.w - 0.01) && (x.reps || 0) >= ACC_R).length;
+    accRows.push({ ex: rx, name: rx.name, w: rw.w, r: ACC_R, s: rs, n: rn,
+      txt: (rw.w == null ? '重さは自分で' : rw.up && !R.step ? '前回より1段重く' : fmt(rw.w, 1) + 'kg') + ' × ' + ACC_R + '回 × ' + rs + 'セット',
+      note: rw.up ? '前回 ' + fmt(rw.prev, 1) + 'kg で' + ACC_TOP + '回×' + ACC_S + 'そろった → ' + up
+        : ACC_S + 'セットとも' + ACC_TOP + '回できたら ' + up });
   }
   if (acc.on && it.t === 'H') {
     // バックオフ：本体の重さ未満・バックオフの重さ以上・8回以上のセットを数える（本体のセットは数えない）
@@ -452,6 +475,7 @@ function accSummary(c, list) {
   if (tx && (a.TX.M || a.TX.H)) parts.push((a.TX.M ? '中の日' : '') + (a.TX.M && a.TX.H ? '・' : '') + (a.TX.H ? '重い日' : '') + ' ' + esc(tx.name));
   const dl = a.DL.on && findDlEx(list, a.DL.exId), sq = a.SQ.on && findSqEx(list, a.SQ.exId);
   if (dl) parts.push('中の日 ' + esc(dl.name));
+  for (const R of ROWS) { const x = a[R.k].on && R.find(list, a[R.k].exId); if (x) parts.push('中の日 ' + esc(x.name)); }
   if (sq) parts.push('重い日の次に脚の日（' + esc(sq.name) + '）');
   return `<div class="smo-sub">足すもの：${parts.length ? parts.join('・') : 'なし'}</div>`;
 }
@@ -493,8 +517,10 @@ async function openSetup() {
       <label class="check-line"><input type="checkbox" id="wave-sq"${a.SQ.on ? ' checked' : ''}>重い日の次に「脚の日」（ベンチは休み）：</label>
       <select id="wave-sq-ex">${opts(sx)}</select>
       <label class="check-line"><input type="checkbox" id="wave-dead"${a.DL.on ? ' checked' : ''}>中の日のベンチのあとに：</label>
-      <select id="wave-dead-ex">${opts(dx)}</select>`; })()}
-      <p class="hint">並びは 重い日 → 脚の日 → 中の日（＋デッドリフト）→ 軽い日。重い日の前の日に脚・背中を重くしないためです。スクワット＝前回の重さ × 6〜8回 × 3セット（3セットとも8回で次から +5kg）。デッドリフト＝前回の重さ × 5〜7回 × 3セット（3セットとも7回で次から +5kg）。脚の日はベンチの順番に数えないので、飛ばしてベンチをしても並びはずれません。</p>
+      <select id="wave-dead-ex">${opts(dx)}</select>
+      ${ROWS.map(R => `<label class="check-line"><input type="checkbox" id="wave-${R.k}"${a[R.k].on ? ' checked' : ''}>中の日のデッドリフトのあとに：</label>
+      <select id="wave-${R.k}-ex">${opts(R.find(list, a[R.k].exId))}</select>`).join('')}`; })()}
+      <p class="hint">並びは 重い日 → 脚の日 → 中の日（＋デッドリフト・ワンハンドロー・ローロー）→ 軽い日。重い日の前の日に脚・背中を重くしないためです。スクワット＝前回の重さ × 6〜8回 × 3セット（3セットとも8回で次から +5kg）。デッドリフト＝前回の重さ × 5〜7回 × 3セット（3セットとも7回で次から +5kg）。ワンハンドロー・ローロー＝前回の重さ × 10回 × 3セット（3セットとも12回で次から ワンハンドロー +2.5kg／ローローは1段重く）。脚の日はベンチの順番に数えないので、飛ばしてベンチをしても並びはずれません。</p>
     </div>
     <div class="smo-preview" id="wave-prev"></div>
     <button class="btn btn-big" id="wave-save">保存する</button>
@@ -540,6 +566,7 @@ async function openSetup() {
         M: body.querySelector('#wave-tx-M').checked, H: body.querySelector('#wave-tx-H').checked },
       SQ: { on: body.querySelector('#wave-sq').checked, exId: +body.querySelector('#wave-sq-ex').value || null },
       DL: { on: body.querySelector('#wave-dead').checked, exId: +body.querySelector('#wave-dead-ex').value || null } };
+    for (const R of ROWS) cc.acc[R.k] = { on: body.querySelector('#wave-' + R.k).checked, exId: +body.querySelector('#wave-' + R.k + '-ex').value || null };
     return cc;
   };
   // 保存（スモロフJr.と同時には使わない＝ベンチのメニューが2つ出るのを防ぐ）
